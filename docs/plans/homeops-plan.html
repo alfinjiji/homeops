@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HomeOps — Implementation Plan</title>
+<style>
+  :root{
+    --bg:#ffffff; --bg-subtle:#f9f9f9; --surface:#ffffff; --surface-muted:#f4f4f4;
+    --border:#e5e5e5; --border-strong:#d4d4d4;
+    --text:#0d0d0d; --text-2:#5d5d5d; --text-3:#6e6e6e;
+    --accent:#0d0d0d; --on-accent:#ffffff; --link:#0066cc; --danger:#c62828; --success:#1e7a3c;
+    --radius:12px; --radius-lg:24px; --radius-pill:9999px;
+    --shadow:0 1px 2px rgba(0,0,0,.05),0 4px 16px rgba(0,0,0,.06);
+    --font:"Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+    --mono:ui-monospace,SFMono-Regular,Menlo,monospace;
+  }
+  @media (prefers-color-scheme:dark){:root{
+    --bg:#212121; --bg-subtle:#181818; --surface:#2a2a2a; --surface-muted:#303030;
+    --border:#3a3a3a; --border-strong:#4a4a4a;
+    --text:#ececec; --text-2:#b4b4b4; --text-3:#a0a0a0;
+    --accent:#ececec; --on-accent:#0d0d0d; --link:#7ab7ff;
+  }}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg-subtle);color:var(--text);font-family:var(--font);font-size:16px;line-height:1.6}
+  .wrap{max-width:980px;margin:0 auto;padding:32px 20px 64px}
+  header{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-lg);box-shadow:var(--shadow);padding:32px}
+  h1{font-size:28px;line-height:1.25;margin:0 0 8px;font-weight:600}
+  h2{font-size:20px;margin:40px 0 12px;font-weight:600}
+  h3{font-size:16px;margin:24px 0 8px;font-weight:600}
+  p{margin:0 0 12px;color:var(--text-2)}
+  .meta{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 0}
+  .chip{font-size:13px;border:1px solid var(--border-strong);border-radius:var(--radius-pill);padding:4px 12px;color:var(--text-2);background:var(--surface)}
+  .chip.strong{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+  section{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-lg);box-shadow:var(--shadow);padding:8px 32px 24px;margin-top:20px}
+  section h2{margin-top:20px}
+  ul,ol{margin:0 0 12px;padding-left:22px;color:var(--text-2)}
+  li{margin:4px 0}
+  li strong,td strong{color:var(--text)}
+  code{font-family:var(--mono);font-size:.9em;background:var(--surface-muted);border-radius:6px;padding:1px 5px}
+  pre{font-family:var(--mono);font-size:13px;line-height:1.5;background:var(--surface-muted);border:1px solid var(--border);border-radius:var(--radius);padding:16px;overflow-x:auto;color:var(--text)}
+  .scroll{overflow-x:auto;margin:0 0 16px}
+  table{border-collapse:collapse;width:100%;font-size:14px}
+  th,td{border:1px solid var(--border);padding:8px 10px;text-align:left;vertical-align:top;color:var(--text-2)}
+  th{color:var(--text);background:var(--surface-muted);font-weight:600;white-space:nowrap}
+  td strong{color:var(--text)}
+  a{color:var(--link)}
+  .callout{border:1px solid var(--border);background:var(--surface-muted);border-radius:var(--radius);padding:16px;margin:0 0 16px}
+  .callout p{margin:0}
+  footer{font-size:13px;color:var(--text-3);text-align:center;margin-top:32px}
+  .danger{color:var(--danger)} .ok{color:var(--success)}
+  @media (max-width:640px){section,header{padding-left:20px;padding-right:20px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>🏠 HomeOps — Home Server + Household Ops</h1>
+  <p>Implementation plan: one household app for your home server, bills, reminders, notes and grocery stock — built once in Flutter for mobile + desktop, self-hosted at home, reached over LAN/VPN.</p>
+  <div class="meta">
+    <span class="chip strong">Status: Approved</span>
+    <span class="chip">Date: 2026-12-06</span>
+    <span class="chip">Type: Greenfield</span>
+    <span class="chip">Client: Flutter</span>
+    <span class="chip">Backend: Dart Shelf + PostgreSQL</span>
+    <span class="chip">Access: LAN / VPN only</span>
+  </div>
+</header>
+
+<section>
+  <h2>1. Summary</h2>
+  <div class="callout"><p><strong>Phase 1 (MVP)</strong> delivers the daily-value core: bill tracking with last-paid/due history (electricity, waste, internet…), reminders, notes, and grocery stock with low-stock/expiry flags and a shopping list. <strong>Phase 2</strong> adds home-server (Docker) management on the same host. The repo today is empty except <code># homeops</code> (<code>README.md:1</code>).</p></div>
+  <h3>Functional requirements</h3>
+  <ul>
+    <li><strong>FR-1 Auth &amp; household</strong> — bootstrap admin, member invites, rotating refresh tokens, admin/member roles, timezone + default currency.</li>
+    <li><strong>FR-2 Bills</strong> — CRUD with provider, interval, anchor due-day, expected amount; mark paid (actual amount, date, method, reference, paid-by); next due, <strong>last paid</strong>, overdue, full history. Fixed + variable in one model.</li>
+    <li><strong>FR-3 Reminders</strong> — standalone + bill lead-day reminders + grocery expiry; shared inbox (complete/snooze); on-device notifications; Telegram delivery; no duplicates.</li>
+    <li><strong>FR-4 Notes</strong> — CRUD, pin, tags, search, archive.</li>
+    <li><strong>FR-5 Grocery stock</strong> — quantity, unit, location (pantry/fridge/freezer/other), low-stock threshold, expiry; consume/restock/adjust recorded as movements; computed low/expiring flags.</li>
+    <li><strong>FR-6 Shopping list</strong> — manual items + one-tap generation from low stock; check-off can restock.</li>
+    <li><strong>FR-7 Dashboard</strong> — overdue bills, due within 7 days, expiring/low stock, open reminders, recent payments.</li>
+    <li><strong>FR-8 Server management (Phase 2)</strong> — Docker hosts/services status; admin-only start/stop/restart with audit; down/unhealthy alerts.</li>
+    <li><strong>FR-9 Settings</strong> — members/invites, currency/timezone, per-user Telegram linking.</li>
+    <li><strong>FR-10 Export &amp; backup</strong> — CSV exports; nightly DB backup operated by the stack.</li>
+  </ul>
+  <h3>Non-functional</h3>
+  <ul>
+    <li>Private by construction: no public registration, no port-forwarding, no analytics; Telegram is opt-in.</li>
+    <li>Offline-tolerant: local read cache; stock adjustments queue and sync on reconnect.</li>
+    <li>Money as integer minor units + currency code (never float); month-end-clamped due dates; UTC storage, local display.</li>
+    <li>Accessible (icon + text status, scalable text), strings centralised for i18n later.</li>
+    <li>Recoverable: daily encrypted off-host backup, restore drill, healthchecks.</li>
+  </ul>
+  <h3>Out of scope</h3>
+  <p>Barcode scanning, receipt OCR/attachments (Phase 3), bank/autopay, email channel (Phase 3), multi-household switching UI, OS patching, smart-home, public cloud sync.</p>
+  <h3>Assumptions</h3>
+  <ul>
+    <li>One household seeded “Home”, modelled many-to-many so a second household needs no migration.</li>
+    <li>One Linux Docker Compose host in Phase 2; VPN (Tailscale/WireGuard) supplied by the user.</li>
+    <li>Grocery item = one stock line with one expiry date in Phase 1; batches are Phase 3.</li>
+    <li><em>Open (non-blocking):</em> default currency/timezone at first bootstrap; which desktop OSes are actually used; whether a Telegram bot already exists.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>2. Architecture</h2>
+<pre>Flutter app (Android / iOS / Windows / Linux / macOS)
+  │  HTTPS (LAN or VPN only) · JWT access + rotating refresh
+  ▼
+Caddy ──► Dart API (Shelf) ──► PostgreSQL 16
+   │           │
+   │           ├─ reminder worker (in-API scheduler tick)
+   │           └─ Telegram bot module (outbound long-poll)
+   └─► Phase 2: API ──► docker-socket-proxy ──► Docker Engine</pre>
+  <p>Monorepo: <code>apps/homeops</code> (Flutter), <code>services/api</code> (Dart Shelf + workers), <code>packages/homeops_shared</code> (Money, recurrence, errors — shared client/server), <code>infra/</code> (Compose: api, db, Caddy, backup; Phase 2 adds socket-proxy). Only Caddy publishes ports.</p>
+  <div class="scroll"><table>
+    <tr><th>Decision</th><th>Choice</th><th>Why / trade-off</th></tr>
+    <tr><td><strong>Client</strong></td><td>Flutter everywhere</td><td>User choice. One codebase for mobile+desktop; trade-off accepted: Dart backend follows.</td></tr>
+    <tr><td><strong>Backend</strong></td><td>Dart Shelf + PostgreSQL</td><td>Shared domain package with client. Supabase rejected (too heavy for one host); TS/Go would split the codebase.</td></tr>
+    <tr><td><strong>Database</strong></td><td>PostgreSQL 16 container</td><td>Concurrent household writes, transactions for stock/bill generation, easy <code>pg_dump</code> backup.</td></tr>
+    <tr><td><strong>Access</strong></td><td>LAN + user VPN, Caddy TLS</td><td>Private by construction; works away from home over VPN; no internet exposure.</td></tr>
+    <tr><td><strong>Auth</strong></td><td>Bootstrap admin + invites, JWT + rotating refresh</td><td>No self-registration even if VPN is misconfigured; refresh reuse revokes the session.</td></tr>
+    <tr><td><strong>Reminders</strong></td><td>Materialised inbox + deliveries table</td><td>Snooze/complete/dedupe need durable state; one source of truth fans out to channels.</td></tr>
+    <tr><td><strong>Server control</strong></td><td>Socket-proxy + allow-list (Phase 2)</td><td>API never holds the Docker socket; admin-only, audited actions.</td></tr>
+    <tr><td><strong>Notifications</strong></td><td>In-app + on-device + Telegram</td><td>Works offline and away; Telegram long-poll needs no public webhook. Email/ntfy later.</td></tr>
+  </table></div>
+</section>
+
+<section>
+  <h2>3. Data model (highlights)</h2>
+  <p>Conventions: UUID PKs, UTC timestamps, soft-delete via <code>archived_at</code>, money as <code>bigint</code> minor units + <code>char(3)</code> currency, quantities <code>numeric(12,3)</code>. Additive-only migrations.</p>
+  <div class="scroll"><table>
+    <tr><th>Table</th><th>Purpose / key rules</th></tr>
+    <tr><td><strong>households / users / household_members / sessions / invites</strong></td><td>Household-scoped tenancy; roles <code>admin|member</code>; Argon2id passwords; rotating refresh-token hashes; 48 h invites.</td></tr>
+    <tr><td><strong>bills</strong></td><td><code>interval_months</code>, <code>anchor_day</code> 1–31, nullable expected amount, <code>reminder_lead_days</code> (e.g. {7,1,0}).</td></tr>
+    <tr><td><strong>bill_occurrences</strong></td><td>One row per charge; <code>UNIQUE(bill_id,due_date)</code> makes generation idempotent; paid amount/date/method/reference/paid-by. Last-paid = latest paid row.</td></tr>
+    <tr><td><strong>grocery_items + stock_movements</strong></td><td>Quantity mutated only transactionally with an immutable movement (restock/consume/adjust/expired/purchase). Unique name+location per household.</td></tr>
+    <tr><td><strong>shopping_lists / items</strong></td><td>Name snapshot per item; link back to grocery item when sourced from low stock.</td></tr>
+    <tr><td><strong>notes</strong></td><td>Title/body, pinned, tags array, author + last editor, archive.</td></tr>
+    <tr><td><strong>reminders + notification_deliveries</strong></td><td><code>UNIQUE(dedupe_key)</code> stops duplicate generation; <code>UNIQUE(reminder,channel,recipient)</code> stops double Telegram sends.</td></tr>
+    <tr><td><strong>server_hosts / services / actions (Phase 2)</strong></td><td>30 s snapshots with staleness; every start/stop/restart is an audit row.</td></tr>
+    <tr><td><strong>audit_events</strong></td><td>Bill paid/deleted, role changes, settings changes.</td></tr>
+  </table></div>
+  <h3>API highlights</h3>
+  <p>REST JSON under <code>/api/v1</code>, OpenAPI 3.1, problem-details errors, cursor pagination. Key endpoints: <code>POST /auth/login|refresh|logout</code>, <code>/invites</code>, <code>CRUD /bills</code> + <code>POST /bills/{id}/occurrences/{oid}/pay</code>, <code>CRUD /grocery-items</code> + <code>POST …/adjust</code>, <code>/shopping-lists/from-low-stock</code>, <code>/notes</code>, <code>/reminders…/complete|snooze</code>, <code>POST /settings/telegram/link-code</code>, <code>GET /dashboard</code>, CSV exports, and (Phase 2) <code>GET /server/services</code>, admin-only <code>POST /server/services/{name}/start|stop|restart</code>.</p>
+</section>
+
+<section>
+  <h2>4. UI</h2>
+  <p>Responsive Flutter shell — bottom navigation on phones, navigation rail on desktop. Every list has loading / empty / error / offline-cache / no-permission states. Primary flows: Dashboard → Bills → Bill detail → Mark paid; Grocery → adjust sheet; Reminders inbox; Notes; Server; Settings (members, Telegram link, currency/timezone).</p>
+<pre>┌──────────────────────────────┐
+│ HomeOps      🔔 3    🏠      │
+│ ⚠ Overdue                    │
+│  Electricity  ₹1,240  2d late │   ← sample content;
+│ ⏰ Due this week              │     currency is a bootstrap setting
+│  Waste mgmt   ₹450   Fri     │
+│  Internet     ₹799   Sun     │
+│ 🥛 Expiring / low stock       │
+│  Milk ×1  exp tomorrow       │
+│  Rice  0.4kg  below min      │
+│ 📝 Recent: Water paid ₹620   │
+└──────────────────────────────┘</pre>
+</section>
+
+<section>
+  <h2>5. Implementation phases</h2>
+  <h3>Phase 1 — Core household ops (12 tasks)</h3>
+  <div class="scroll"><table>
+    <tr><th>#</th><th>Task</th><th>Depends</th><th>Done when…</th></tr>
+    <tr><td>1.1</td><td>Monorepo scaffold (Flutter + Dart API + shared pkg + Compose/Caddy + CI)</td><td>—</td><td>App builds on Android + one desktop OS; Compose gives healthy <code>/health</code></td></tr>
+    <tr><td>1.2</td><td>DB migrations, seeds, bootstrap-admin CLI</td><td>1.1</td><td>Up/down clean in CI; admin + household created</td></tr>
+    <tr><td>1.3</td><td>Auth &amp; household API (login/rotation/invites/roles)</td><td>1.2</td><td>Reuse revokes family; member writes 403-tested</td></tr>
+    <tr><td>1.4</td><td>Shared domain: Money, recurrence clamp, overdue/last-paid logic</td><td>1.1</td><td>31 Jan→Feb, leap, quarterly tests pass</td></tr>
+    <tr><td>1.5</td><td>Bills API: CRUD, occurrence generation, pay, history, audit</td><td>1.3, 1.4</td><td>Variable + fixed fixtures; pay creates next occurrence once</td></tr>
+    <tr><td>1.6</td><td>Grocery + shopping API: transactional adjust, low-stock/expiry, lists, CSV</td><td>1.3</td><td>Ledger always matches quantity; no silent negatives</td></tr>
+    <tr><td>1.7</td><td>Notes + reminders API + worker (bill leads, expiry, low-stock dedupe)</td><td>1.5, 1.6</td><td>Re-running tick creates zero duplicates</td></tr>
+    <tr><td>1.8</td><td>Telegram module: long-poll, /link flow, retry/backoff deliveries</td><td>1.7</td><td>Linked user gets test alert; failures recorded</td></tr>
+    <tr><td>1.9</td><td>Flutter shell: auth, secure storage, Drift cache, offline queue, local notifications</td><td>1.3</td><td>Server down → cached bills + queued adjust syncs once</td></tr>
+    <tr><td>1.10</td><td>Flutter bills + grocery + shopping screens (+ dashboard data)</td><td>1.5, 1.6, 1.9</td><td>Mark-paid variable amount; check-off offers restock</td></tr>
+    <tr><td>1.11</td><td>Flutter dashboard, reminders inbox, notes, settings</td><td>1.7, 1.8, 1.9</td><td>Dashboard matches fixture; Telegram link completes</td></tr>
+    <tr><td>1.12</td><td>Ops hardening: nightly encrypted backup, restore drill, rate limits</td><td>1.1</td><td>Clean-container restore reproduces data</td></tr>
+  </table></div>
+  <h3>Phase 2 — Server management (6 tasks)</h3>
+  <ul>
+    <li><strong>2.1</strong> Socket-proxy + allow-list; 30 s snapshot poller. <em>API container holds no docker.sock.</em></li>
+    <li><strong>2.2</strong> Server read API with stale-flag semantics.</li>
+    <li><strong>2.3</strong> Admin-only start/stop/restart with confirmation + audit rows.</li>
+    <li><strong>2.4</strong> Flutter Server screen for phone + desktop.</li>
+    <li><strong>2.5</strong> Down/unhealthy + disk/CPU alerts via reminders/Telegram, cooldown dedupe.</li>
+    <li><strong>2.6</strong> Safety tests with a fake Docker API (no daemon needed in CI).</li>
+  </ul>
+  <h3>Phase 3 — Enhancements (5 tasks)</h3>
+  <ul>
+    <li><strong>3.1</strong> Grocery batches (per-batch expiry/quantity) <strong>· 3.2</strong> Barcode scan to prefill items <strong>· 3.3</strong> Bill spend trends + receipt attachments <strong>· 3.4</strong> Email notification adapter <strong>· 3.5</strong> Signed/packaged releases.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>6. Testing, security &amp; ops</h2>
+  <ul>
+    <li><strong>Tests:</strong> unit (recurrence/DST/money boundaries), API integration on a Postgres testcontainer (RBAC, pay-twice 409, concurrent adjust race, worker idempotency), widget states, e2e happy path against the real Compose stack.</li>
+    <li><strong>Security:</strong> household scoping in the repository layer, Argon2id, login rate-limit, secrets only in <code>.env</code> (600), DB/proxy network-only, redacted JSON logs.</li>
+    <li><strong>Ops:</strong> healthchecks, pinned image digests, nightly encrypted <code>pg_dump</code> off-host (14-day retention), additive-only migrations, rollback = previous image (+restore if needed).</li>
+  </ul>
+  <h3>Risks</h3>
+  <div class="scroll"><table>
+    <tr><th>Risk</th><th>Mitigation</th></tr>
+    <tr><td>Home server/power down → unreachable</td><td>Offline cache + queued adjusts; already-scheduled local notifications</td></tr>
+    <tr><td>Flutter desktop divergence</td><td>Two real desktop OSes targeted; platform code behind small services</td></tr>
+    <tr><td>Telegram outage / token leak</td><td>In-app + local channels unaffected; token rotatable; failures visible</td></tr>
+    <tr><td>Docker socket misuse (Phase 2)</td><td>Socket-proxy, allow-list, admin-only, audited</td></tr>
+    <tr><td>Recurrence/DST wrong-day bugs</td><td>Clamp rule + DST tests; occurrences visible/editable before paying</td></tr>
+    <tr><td>One expiry per grocery item annoys</td><td>Accepted Phase-1 limit; batches are the first Phase-3 task</td></tr>
+  </table></div>
+  <h3>Suggestions (deliberately out of scope)</h3>
+  <p>“Who paid for what” household views (data already supports it), ntfy as a second push channel, bank-statement import for bill auto-matching, and a guest read-only web view — judge after a month of dogfooding Phase 1.</p>
+</section>
+
+<footer>
+  Source of truth: <code>docs/plans/homeops.md</code> · HomeOps implementation plan · Approved 2026-12-06<br>
+  This HTML is a rendering of that plan for reading/sharing; edit the Markdown, then re-render.
+</footer>
+
+</div>
+</body>
+</html>

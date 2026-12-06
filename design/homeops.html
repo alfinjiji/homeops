@@ -1,0 +1,607 @@
+<!-- HANDOFF
+Scope: HomeOps Phase 1 clickable hi-fi prototype (design only, sample data, no API).
+Screens: Dashboard, Bills, Bill detail+Mark paid modal, Grocery(+Adjust modal), Shopping, Reminders, Notes, Settings.
+States: switcher (top bar) toggles Normal/Empty/Loading/Error/Offline for every screen; Device toggles Phone(390)/Desktop.
+Tokens (from default minimal style): bg #fff/#f9f9f9, surface #fff, muted #f4f4f4, border #e5e5e5/#d4d4d4,
+ text #0d0d0d/#5d5d5d/#6e6e6e, accent #0d0d0d pill, link/focus #0066cc, danger #c62828, success #1e7a3c.
+ Type Inter/system 14px UI, 20-28px titles 600; spacing 4px scale; radius 8/12/24/pill; targets >=44px.
+Flutter mapping: NavigationBar (phone) / NavigationRail+sidebar (desktop), Card+ListTile rows,
+ ModalBottomSheet for Mark paid & Adjust stock, SegmentedButton for Consume/Restock, Chip for location filters.
+Confirmed: household-shared, bills/grocery first, fixed+variable bills, grocery expiry+low-stock+shopping list,
+ in-app+local+Telegram reminders (Telegram shown as linked state only), sample currency ₹.
+[PLACEHOLDER]s: real currency/timezone defaults, Telegram bot username, provider names, membership names, dates.
+Out of scope: Server screen (Phase 2), barcode/batches/trends/email (Phase 3), real auth/networking.
+-->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HomeOps — UI Prototype (Phase 1)</title>
+<style>
+:root{
+  --bg:#ffffff; --bg-subtle:#f9f9f9; --surface:#ffffff; --surface-muted:#f4f4f4;
+  --border:#e5e5e5; --border-strong:#d4d4d4;
+  --text:#0d0d0d; --text-2:#5d5d5d; --text-3:#6e6e6e;
+  --accent:#0d0d0d; --on-accent:#ffffff; --link:#0066cc; --danger:#c62828; --success:#1e7a3c; --focus:#0066cc;
+  --radius-sm:8px; --radius:12px; --radius-lg:24px; --radius-pill:9999px;
+  --shadow:0 1px 2px rgba(0,0,0,.05),0 4px 16px rgba(0,0,0,.06);
+  --font:"Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#212121; --bg-subtle:#181818; --surface:#2a2a2a; --surface-muted:#303030;
+  --border:#3a3a3a; --border-strong:#4a4a4a;
+  --text:#ececec; --text-2:#b4b4b4; --text-3:#a0a0a0;
+  --accent:#ececec; --on-accent:#0d0d0d; --link:#7ab7ff; --focus:#7ab7ff;
+}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg-subtle);color:var(--text);font-family:var(--font);font-size:14px;line-height:1.55}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+svg{flex:none}
+
+/* ---- prototype chrome ---- */
+.chrome{position:sticky;top:0;z-index:30;background:var(--surface);border-bottom:1px solid var(--border);padding:10px 16px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+.chrome .title{font-weight:600;font-size:15px}
+.chrome .title span{color:var(--text-3);font-weight:400;font-size:13px}
+.seg{display:inline-flex;border:1px solid var(--border-strong);border-radius:var(--radius-pill);overflow:hidden}
+.seg button{min-height:44px;padding:8px 14px;font-size:13px;color:var(--text-2);background:var(--surface)}
+.seg button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent)}
+.seg-label{font-size:12px;color:var(--text-3);text-transform:uppercase;letter-spacing:.06em;margin-right:2px}
+.stage{padding:24px 16px 64px;display:flex;flex-direction:column;align-items:center;gap:12px}
+.stage-hint{font-size:13px;color:var(--text-3)}
+
+/* ---- device frame + app shell ---- */
+.frame{background:var(--surface);border:1px solid var(--border-strong);border-radius:28px;box-shadow:var(--shadow);overflow:hidden;width:390px;max-width:100%;transition:width .2s ease}
+.frame.desktop{width:min(1120px,100%);border-radius:var(--radius-lg)}
+.app{display:flex;flex-direction:column;min-height:640px}
+.frame.desktop .app{display:grid;grid-template-columns:250px 1fr;min-height:720px}
+.sidebar{display:none}
+.frame.desktop .sidebar{display:flex;flex-direction:column;gap:4px;background:var(--bg-subtle);border-right:1px solid var(--border);padding:16px}
+.frame.desktop .bottomnav{display:none}
+.brand{font-size:17px;font-weight:600;padding:8px 12px 16px}
+.navitem{display:flex;align-items:center;gap:12px;min-height:44px;padding:8px 12px;border-radius:var(--radius-sm);color:var(--text-2);text-align:left;width:100%}
+.navitem:hover{background:var(--surface-muted)}
+.navitem.active{background:var(--surface-muted);color:var(--text);font-weight:600}
+.navitem .badge{margin-left:auto}
+.sidebar .spacer{flex:1}
+.userchip{display:flex;gap:10px;align-items:center;padding:10px 12px;border-top:1px solid var(--border);font-size:13px;color:var(--text-2)}
+.avatar{width:32px;height:32px;border-radius:50%;background:var(--accent);color:var(--on-accent);display:flex;align-items:center;justify-content:center;font-weight:600;font-size:13px}
+.main{display:flex;flex-direction:column;min-width:0}
+.topbar{display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--border)}
+.topbar .appname{font-weight:600;font-size:15px}
+.topbar .icons{margin-left:auto;display:flex;gap:4px}
+.iconbtn{width:44px;height:44px;border-radius:var(--radius-sm);display:flex;align-items:center;justify-content:center;position:relative;color:var(--text-2)}
+.iconbtn:hover{background:var(--surface-muted)}
+.dot{position:absolute;top:6px;right:6px;min-width:18px;height:18px;border-radius:var(--radius-pill);background:var(--danger);color:#fff;font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center;padding:0 5px}
+.content{padding:16px;flex:1}
+.bottomnav{display:flex;border-top:1px solid var(--border);background:var(--surface)}
+.bottomnav .navitem{flex-direction:column;justify-content:center;gap:2px;font-size:11px;border-radius:0;padding:6px 2px}
+.bottomnav .navitem.active{background:var(--surface-muted)}
+.bottomnav .badge{position:absolute}
+.bottomnav .navwrap{position:relative;flex:1;display:flex}
+.bottomnav .navwrap .badge{top:2px;right:calc(50% - 20px)}
+
+/* ---- screens & states ---- */
+.screen{display:none}
+.screen.active{display:block}
+.stateblock{display:none}
+body[data-state="empty"] .only-normal,body[data-state="loading"] .only-normal,body[data-state="error"] .only-normal{display:none}
+body[data-state="empty"] .only-empty{display:block}
+body[data-state="loading"] .only-loading{display:block}
+body[data-state="error"] .only-error{display:block}
+.offline-banner{display:none;background:var(--surface-muted);border:1px solid var(--border);border-radius:var(--radius);padding:10px 14px;margin:12px 16px 0;font-size:13px;color:var(--text-2)}
+body[data-state="offline"] .offline-banner{display:block}
+.skel{height:18px;border-radius:6px;background:var(--surface-muted);margin:12px 0;animation:pulse 1.2s ease-in-out infinite alternate}
+@keyframes pulse{from{opacity:.55}to{opacity:1}}
+.placeholder-box{text-align:center;padding:40px 20px;color:var(--text-2)}
+.placeholder-box h3{color:var(--text);margin:12px 0 6px;font-size:16px}
+.placeholder-box p{margin:0 0 16px}
+
+/* ---- components ---- */
+h2.screen-title{font-size:22px;margin:4px 0 4px;font-weight:600}
+.subtitle{color:var(--text-3);font-size:13px;margin:0 0 16px}
+.group-label{font-size:13px;font-weight:600;margin:20px 0 8px;display:flex;align-items:center;gap:8px}
+.group-label .count{color:var(--text-3);font-weight:400}
+.card{border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);margin-bottom:10px}
+.row{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:12px 14px;min-height:44px;border-radius:var(--radius)}
+button.row:hover{background:var(--bg-subtle)}
+.row .grow{flex:1;min-width:0}
+.row .t{font-weight:600;color:var(--text)}
+.row .s{font-size:13px;color:var(--text-3)}
+.amount{font-weight:600;text-align:right}
+.amount .s{display:block;font-weight:400}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;border-radius:var(--radius-pill);padding:3px 10px;border:1px solid var(--border-strong);color:var(--text-2);white-space:nowrap}
+.pill.danger{color:var(--danger);border-color:var(--danger)}
+.pill.warn{color:#8a5a00;border-color:#8a5a00}
+@media (prefers-color-scheme:dark){.pill.warn{color:#e8b64c;border-color:#e8b64c}}
+.pill.ok{color:var(--success);border-color:var(--success)}
+.btn-primary{background:var(--accent);color:var(--on-accent);border-radius:var(--radius-pill);min-height:44px;padding:10px 20px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.btn-secondary{border:1px solid var(--border-strong);border-radius:var(--radius-pill);min-height:44px;padding:10px 18px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--surface)}
+.btn-ghost{min-height:44px;padding:8px 14px;border-radius:var(--radius-sm);color:var(--text-2);font-weight:600}
+.btn-ghost:hover{background:var(--surface-muted)}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}
+.chip{min-height:44px;padding:8px 16px;border:1px solid var(--border-strong);border-radius:var(--radius-pill);color:var(--text-2);background:var(--surface)}
+.chip[aria-pressed="true"]{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.searchbar{display:flex;align-items:center;gap:10px;background:var(--surface-muted);border-radius:var(--radius);padding:0 14px;min-height:48px;color:var(--text-3);margin-bottom:14px}
+.searchbar input{border:0;background:none;flex:1;font:inherit;color:var(--text);min-height:44px}
+.searchbar input:focus{outline:none}
+.badge{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;border-radius:var(--radius-pill);background:var(--danger);color:#fff;font-size:12px;font-weight:600;padding:0 6px}
+.kpis{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:6px}
+.kpi{border:1px solid var(--border);border-radius:var(--radius);padding:14px}
+.kpi .n{font-size:24px;font-weight:600}
+.kpi .l{font-size:13px;color:var(--text-3)}
+.quicklinks{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.quicklink{border:1px solid var(--border);border-radius:var(--radius);padding:14px;text-align:left;min-height:44px;background:var(--surface)}
+.quicklink:hover{background:var(--bg-subtle)}
+.quicklink .t{font-weight:600;display:block}
+.quicklink .s{font-size:13px;color:var(--text-3)}
+.check{width:26px;height:26px;border-radius:50%;border:2px solid var(--border-strong);flex:none;display:flex;align-items:center;justify-content:center;color:transparent;background:var(--surface)}
+.check[aria-checked="true"]{background:var(--success);border-color:var(--success);color:#fff}
+.done-text{text-decoration:line-through;color:var(--text-3)}
+.field{margin-bottom:14px}
+.field label{display:block;font-size:13px;font-weight:600;margin-bottom:6px;color:var(--text-2)}
+.field input,.field select{width:100%;min-height:48px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);padding:10px 12px;font:inherit;background:var(--surface);color:var(--text)}
+.detail-head{border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-bottom:10px}
+.detail-head .due{font-size:24px;font-weight:600;margin:4px 0}
+.detail-head .s{color:var(--text-3);font-size:13px}
+.statgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}
+.stat{border:1px solid var(--border);border-radius:var(--radius);padding:14px}
+.stat .l{font-size:13px;color:var(--text-3)}
+.stat .v{font-weight:600;font-size:16px;margin-top:2px}
+.stepper{display:inline-flex;align-items:center;gap:4px}
+.stepper button{width:44px;height:44px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);font-size:18px;background:var(--surface)}
+.stepper .val{min-width:64px;text-align:center;font-weight:600}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+.actions .btn-primary,.actions .btn-secondary{flex:1}
+.note-body{color:var(--text-2);font-size:14px;margin-top:2px}
+.tag{display:inline-block;font-size:12px;border:1px solid var(--border-strong);border-radius:var(--radius-pill);padding:2px 10px;color:var(--text-2);margin:6px 4px 0 0}
+.frame.desktop .kpis{grid-template-columns:repeat(4,1fr)}
+.frame.desktop .contentwrap{max-width:860px;margin:0 auto;width:100%}
+.frame.desktop .twocol{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+
+/* ---- modal sheet ---- */
+.scrim{display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:40;align-items:flex-end;justify-content:center}
+.scrim.open{display:flex}
+.sheet{background:var(--surface);color:var(--text);width:min(520px,100%);max-height:88vh;overflow:auto;border-radius:var(--radius-lg) var(--radius-lg) 0 0;padding:20px 20px 28px}
+@media (min-width:700px){.sheet{border-radius:var(--radius-lg);margin-bottom:24px}}
+.sheet h3{margin:0 0 4px;font-size:18px}
+.sheet .sub{color:var(--text-3);font-size:13px;margin:0 0 18px}
+</style>
+</head>
+<body data-state="normal">
+
+<div class="chrome" role="region" aria-label="Prototype controls">
+  <div class="title">HomeOps prototype <span>· Phase 1 screens · sample data · [PLACEHOLDER] currency default confirmed ₹ for samples</span></div>
+  <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center">
+    <div style="display:flex;align-items:center;gap:8px">
+      <span class="seg-label" id="device-label">Device</span>
+      <div class="seg" role="group" aria-labelledby="device-label">
+        <button type="button" data-device="phone" aria-pressed="true">Phone</button>
+        <button type="button" data-device="desktop" aria-pressed="false">Desktop</button>
+      </div>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px">
+      <span class="seg-label" id="state-label">State</span>
+      <div class="seg" role="group" aria-labelledby="state-label">
+        <button type="button" data-setstate="normal" aria-pressed="true">Normal</button>
+        <button type="button" data-setstate="empty" aria-pressed="false">Empty</button>
+        <button type="button" data-setstate="loading" aria-pressed="false">Loading</button>
+        <button type="button" data-setstate="error" aria-pressed="false">Error</button>
+        <button type="button" data-setstate="offline" aria-pressed="false">Offline</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="stage">
+  <div class="frame phone" id="frame">
+    <div class="app">
+
+      <!-- Desktop sidebar -->
+      <nav class="sidebar" aria-label="Primary">
+        <div class="brand">HomeOps</div>
+        <button type="button" class="navitem active" data-go="dashboard"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z"/></svg>Dashboard</button>
+        <button type="button" class="navitem" data-go="bills"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 3h12v18l-2-1.5L14 21l-2-1.5L10 21l-2-1.5L6 21z"/><path d="M9 8h6M9 12h6"/></svg>Bills</button>
+        <button type="button" class="navitem" data-go="grocery"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16l-1.5 12h-13z"/><path d="M8 7a4 4 0 0 1 8 0"/></svg>Grocery</button>
+        <button type="button" class="navitem" data-go="shopping"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Shopping list</button>
+        <button type="button" class="navitem" data-go="reminders"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8M10.3 21a2 2 0 0 0 3.4 0"/></svg>Reminders<span class="badge">3</span></button>
+        <button type="button" class="navitem" data-go="notes"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 3h11l3 3v15H5z"/><path d="M9 9h6M9 13h6M9 17h4"/></svg>Notes</button>
+        <button type="button" class="navitem" data-go="settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09c0 .63.37 1.2 1 1.51.63.3 1.4.2 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06c-.47.47-.64 1.24-.34 1.87.3.63.88 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.63 0-1.2.37-1.51 1z"/></svg>Settings</button>
+        <div class="spacer"></div>
+        <div class="userchip"><span class="avatar" aria-hidden="true">Y</span><span>You · Admin<br><span style="color:var(--text-3)">Home server · VPN</span></span></div>
+      </nav>
+
+      <div class="main">
+        <div class="topbar">
+          <span class="appname">HomeOps</span>
+          <span class="icons">
+            <button type="button" class="iconbtn" data-go="reminders" aria-label="Reminders, 3 open"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8M10.3 21a2 2 0 0 0 3.4 0"/></svg><span class="dot">3</span></button>
+            <button type="button" class="iconbtn" data-go="settings" aria-label="Settings"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/></svg></button>
+          </span>
+        </div>
+
+        <div class="offline-banner" role="status">You’re offline / server unreachable — showing cached data. Stock changes will queue and sync later.</div>
+
+        <div class="content"><div class="contentwrap">
+
+        <!-- ============ DASHBOARD ============ -->
+        <section class="screen active" data-screen="dashboard" aria-label="Dashboard">
+          <div class="only-normal">
+            <h2 class="screen-title">Good morning</h2>
+            <p class="subtitle">Wednesday · HomeOps at a glance</p>
+            <div class="kpis">
+              <div class="kpi"><div class="n" style="color:var(--danger)">1</div><div class="l">Overdue bill</div></div>
+              <div class="kpi"><div class="n">2</div><div class="l">Due this week</div></div>
+              <div class="kpi"><div class="n">1</div><div class="l">Expiring soon</div></div>
+              <div class="kpi"><div class="n">2</div><div class="l">Low stock</div></div>
+            </div>
+            <div class="group-label">Needs attention <span class="count">· 3 open reminders</span></div>
+            <div class="card">
+              <button type="button" class="row" data-go="bill-detail"><span class="grow"><span class="t">Electricity</span><span class="s" style="display:block">Power Utility · was due Fri</span></span><span class="amount">₹1,240<span class="s" style="color:var(--danger)">2 days late</span></span></button>
+              <button type="button" class="row" data-go="grocery" style="border-top:1px solid var(--border)"><span class="grow"><span class="t">Milk</span><span class="s" style="display:block">Fridge · 1 L left</span></span><span class="pill warn">Expires tomorrow</span></button>
+              <button type="button" class="row" data-go="grocery" style="border-top:1px solid var(--border)"><span class="grow"><span class="t">Rice</span><span class="s" style="display:block">Pantry · 0.4 kg left</span></span><span class="pill danger">Below minimum</span></button>
+            </div>
+            <div class="group-label">Due this week</div>
+            <div class="card">
+              <button type="button" class="row" data-go="bill-detail"><span class="grow"><span class="t">Waste management</span><span class="s" style="display:block">City Waste · fixed amount</span></span><span class="amount">₹450<span class="s">Fri</span></span></button>
+              <button type="button" class="row" data-go="bill-detail" style="border-top:1px solid var(--border)"><span class="grow"><span class="t">Internet</span><span class="s" style="display:block">Fibre plan · fixed amount</span></span><span class="amount">₹799<span class="s">Sun</span></span></button>
+            </div>
+            <div class="group-label">Recent</div>
+            <div class="card"><div class="row"><span class="grow"><span class="t">Water paid</span><span class="s" style="display:block">Yesterday · by You</span></span><span class="amount">₹620</span></div></div>
+            <div class="group-label">Quick links</div>
+            <div class="quicklinks">
+              <button type="button" class="quicklink" data-go="notes"><span class="t">Notes</span><span class="s">Pinned: borewell service</span></button>
+              <button type="button" class="quicklink" data-go="shopping"><span class="t">Shopping list</span><span class="s">3 items · 2 from low stock</span></button>
+            </div>
+          </div>
+          <div class="stateblock only-empty placeholder-box"><h3>Nothing needs attention</h3><p>No overdue bills, no low stock, no expiries. Nice.</p><button type="button" class="btn-secondary" data-back-normal>Add a bill</button></div>
+          <div class="stateblock only-loading" aria-label="Loading dashboard"><div class="skel" style="width:45%"></div><div class="skel" style="height:90px"></div><div class="skel" style="height:90px"></div><div class="skel" style="width:70%"></div></div>
+          <div class="stateblock only-error placeholder-box"><h3>Couldn’t load the dashboard</h3><p>Check the VPN connection, then try again.</p><button type="button" class="btn-secondary" data-back-normal>Retry</button></div>
+        </section>
+
+        <!-- ============ BILLS ============ -->
+        <section class="screen" data-screen="bills" aria-label="Bills">
+          <div class="only-normal">
+            <h2 class="screen-title">Bills</h2>
+            <p class="subtitle">Last paid, next due and history — fixed and variable bills in one list.</p>
+            <div class="searchbar"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input type="search" placeholder="Search bills or providers" aria-label="Search bills or providers"></div>
+            <div class="group-label">Overdue</div>
+            <div class="card"><button type="button" class="row" data-go="bill-detail"><span class="grow"><span class="t">Electricity</span><span class="s" style="display:block">Power Utility · last paid ₹1,240 · 12 Nov</span></span><span class="amount">₹1,240<span class="s" style="color:var(--danger)">2d late</span></span></button></div>
+            <div class="group-label">Due this week</div>
+            <div class="card">
+              <button type="button" class="row" data-go="bill-detail"><span class="grow"><span class="t">Waste management</span><span class="s" style="display:block">City Waste · last paid ₹450 · 14 Nov</span></span><span class="amount">₹450<span class="s">Fri</span></span></button>
+              <button type="button" class="row" data-go="bill-detail" style="border-top:1px solid var(--border)"><span class="grow"><span class="t">Internet</span><span class="s" style="display:block">Fibre plan · last paid ₹799 · 16 Nov</span></span><span class="amount">₹799<span class="s">Sun</span></span></button>
+            </div>
+            <div class="group-label">Later</div>
+            <div class="card">
+              <button type="button" class="row" data-go="bill-detail"><span class="grow"><span class="t">Water</span><span class="s" style="display:block">Water Utility · last paid ₹620 · yesterday</span></span><span class="pill ok">Paid</span></button>
+              <button type="button" class="row" data-go="bill-detail" style="border-top:1px solid var(--border)"><span class="grow"><span class="t">House insurance</span><span class="s" style="display:block">Yearly · last paid ₹6,500 · Jan</span></span><span class="amount">₹6,500<span class="s">28 Jan</span></span></button>
+            </div>
+            <button type="button" class="btn-primary" style="width:100%">+ Add bill</button>
+          </div>
+          <div class="stateblock only-empty placeholder-box"><h3>No bills yet</h3><p>Add electricity, waste, internet… and HomeOps tracks last paid and due dates for you.</p><button type="button" class="btn-primary" data-back-normal>Add your first bill</button></div>
+          <div class="stateblock only-loading" aria-label="Loading bills"><div class="skel" style="width:40%"></div><div class="skel" style="height:64px"></div><div class="skel" style="height:64px"></div><div class="skel" style="height:64px"></div></div>
+          <div class="stateblock only-error placeholder-box"><h3>Couldn’t load bills</h3><p>Check the VPN connection, then try again.</p><button type="button" class="btn-secondary" data-back-normal>Retry</button></div>
+        </section>
+
+        <!-- ============ BILL DETAIL ============ -->
+        <section class="screen" data-screen="bill-detail" aria-label="Bill detail — Electricity">
+          <div class="only-normal">
+            <button type="button" class="btn-ghost" data-go="bills" style="margin:-8px 0 4px -8px">← Bills</button>
+            <h2 class="screen-title">Electricity</h2>
+            <p class="subtitle">Power Utility · variable amount · monthly</p>
+            <div class="detail-head">
+              <span class="pill danger">Overdue · 2 days</span>
+              <div class="due">₹1,240 due <span style="font-size:14px;color:var(--text-3);font-weight:400">was Fri</span></div>
+              <div class="s">Expected from last month’s usage. You can pay a different amount.</div>
+            </div>
+            <div class="statgrid">
+              <div class="stat"><div class="l">Last paid</div><div class="v">₹1,240</div><div class="s" style="font-size:13px;color:var(--text-3)">12 Nov · UPI · by You</div></div>
+              <div class="stat"><div class="l">Next reminder</div><div class="v">Today, 9:00 AM</div><div class="s" style="font-size:13px;color:var(--text-3)">Lead days: 7 · 1 · 0</div></div>
+            </div>
+            <button type="button" class="btn-primary" style="width:100%" data-open-modal="pay-modal">Mark as paid</button>
+            <div class="group-label">Payment history</div>
+            <div class="card">
+              <div class="row"><span class="grow"><span class="t">Nov</span><span class="s" style="display:block">Paid 12 Nov · UPI · ref …4821</span></span><span class="pill ok">₹1,240</span></div>
+              <div class="row" style="border-top:1px solid var(--border)"><span class="grow"><span class="t">Oct</span><span class="s" style="display:block">Paid 11 Oct · UPI · by You</span></span><span class="pill ok">₹1,310</span></div>
+              <div class="row" style="border-top:1px solid var(--border)"><span class="grow"><span class="t">Sep</span><span class="s" style="display:block">Paid 13 Sep · Card</span></span><span class="pill ok">₹1,180</span></div>
+            </div>
+            <p class="subtitle" style="margin-top:12px">Recurrence: monthly on the 14th [PLACEHOLDER: confirm anchor day] · Reminders at 7, 1 and 0 days before due.</p>
+          </div>
+          <div class="stateblock only-empty placeholder-box"><h3>No bill selected</h3><p>Pick a bill to see its last-paid date and history.</p><button type="button" class="btn-secondary" data-go="bills">Back to bills</button></div>
+          <div class="stateblock only-loading" aria-label="Loading bill detail"><div class="skel" style="width:50%"></div><div class="skel" style="height:110px"></div><div class="skel" style="height:180px"></div></div>
+          <div class="stateblock only-error placeholder-box"><h3>Couldn’t load this bill</h3><p>Check the VPN connection, then try again.</p><button type="button" class="btn-secondary" data-back-normal>Retry</button></div>
+        </section>
+
+        <!-- ============ GROCERY ============ -->
+        <section class="screen" data-screen="grocery" aria-label="Grocery stock">
+          <div class="only-normal">
+            <h2 class="screen-title">Grocery stock</h2>
+            <p class="subtitle">2 low · 1 expiring soon. Tap − / + to consume or restock.</p>
+            <div class="searchbar"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input type="search" placeholder="Search items" aria-label="Search grocery items"></div>
+            <div class="chips" role="group" aria-label="Filter by location">
+              <button type="button" class="chip" data-filter="all" aria-pressed="true">All</button>
+              <button type="button" class="chip" data-filter="pantry" aria-pressed="false">Pantry</button>
+              <button type="button" class="chip" data-filter="fridge" aria-pressed="false">Fridge</button>
+              <button type="button" class="chip" data-filter="freezer" aria-pressed="false">Freezer</button>
+            </div>
+            <div class="card" id="grocery-list">
+              <div class="row" data-location="fridge"><span class="grow"><span class="t">Milk</span><span class="s" style="display:block">Fridge · min 2 L</span></span><span class="pill warn">Expires tomorrow</span><span class="amount">1 L</span><button type="button" class="iconbtn" data-open-modal="adjust-modal" aria-label="Adjust Milk quantity"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+              <div class="row" data-location="pantry" style="border-top:1px solid var(--border)"><span class="grow"><span class="t">Rice</span><span class="s" style="display:block">Pantry · min 1 kg</span></span><span class="pill danger">Low stock</span><span class="amount">0.4 kg</span><button type="button" class="iconbtn" data-open-modal="adjust-modal" aria-label="Adjust Rice quantity"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+              <div class="row" data-location="fridge" style="border-top:1px solid var(--border)"><span class="grow"><span class="t">Eggs</span><span class="s" style="display:block">Fridge · expires in 5 days</span></span><span class="amount">8 pcs</span><button type="button" class="iconbtn" data-open-modal="adjust-modal" aria-label="Adjust Eggs quantity"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+              <div class="row" data-location="pantry" style="border-top:1px solid var(--border)"><span class="grow"><span class="t">Atta flour</span><span class="s" style="display:block">Pantry</span></span><span class="amount">6.5 kg</span><button type="button" class="iconbtn" data-open-modal="adjust-modal" aria-label="Adjust Atta flour quantity"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+              <div class="row" data-location="freezer" style="border-top:1px solid var(--border)"><span class="grow"><span class="t">Frozen peas</span><span class="s" style="display:block">Freezer</span></span><span class="amount">300 g</span><button type="button" class="iconbtn" data-open-modal="adjust-modal" aria-label="Adjust Frozen peas quantity"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+            </div>
+            <div class="actions">
+              <button type="button" class="btn-secondary" data-go="shopping">Shopping list</button>
+              <button type="button" class="btn-primary">+ Add item</button>
+            </div>
+          </div>
+          <div class="stateblock only-empty placeholder-box"><h3>No groceries tracked yet</h3><p>Add what’s in the pantry, fridge and freezer — HomeOps warns you before you run out.</p><button type="button" class="btn-primary" data-back-normal>Add first item</button></div>
+          <div class="stateblock only-loading" aria-label="Loading grocery stock"><div class="skel" style="width:45%"></div><div class="skel" style="height:48px"></div><div class="skel" style="height:220px"></div></div>
+          <div class="stateblock only-error placeholder-box"><h3>Couldn’t load stock</h3><p>Check the VPN connection, then try again.</p><button type="button" class="btn-secondary" data-back-normal>Retry</button></div>
+        </section>
+
+        <!-- ============ SHOPPING ============ -->
+        <section class="screen" data-screen="shopping" aria-label="Shopping list">
+          <div class="only-normal">
+            <h2 class="screen-title">Shopping list</h2>
+            <p class="subtitle">Open list · tap the circle when bought. Checked items offer to restock.</p>
+            <div class="card">
+              <div class="row"><button type="button" class="check" role="checkbox" aria-checked="false" aria-label="Mark Rice bought"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg></button><span class="grow"><span class="t shop-name">Rice</span><span class="s" style="display:block">1 bag · from low stock</span></span><span class="pill danger">Pantry low</span></div>
+              <div class="row" style="border-top:1px solid var(--border)"><button type="button" class="check" role="checkbox" aria-checked="false" aria-label="Mark Milk bought"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg></button><span class="grow"><span class="t shop-name">Milk</span><span class="s" style="display:block">2 L · from low stock</span></span><span class="pill warn">Fridge low</span></div>
+              <div class="row" style="border-top:1px solid var(--border)"><button type="button" class="check" role="checkbox" aria-checked="false" aria-label="Mark Soap bought"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg></button><span class="grow"><span class="t shop-name">Soap</span><span class="s" style="display:block">Added by You</span></span></div>
+            </div>
+            <div class="actions" style="margin-top:14px">
+              <button type="button" class="btn-secondary">Add low-stock items</button>
+              <button type="button" class="btn-primary">+ Add item</button>
+            </div>
+            <p class="subtitle" style="margin-top:14px">Tip: “Add low-stock items” builds the list from anything below its minimum — no duplicates if an open list already has it.</p>
+          </div>
+          <div class="stateblock only-empty placeholder-box"><h3>Nothing to buy</h3><p>Your shopping list is empty. Low-stock groceries can be added in one tap.</p><button type="button" class="btn-secondary" data-back-normal>Add low-stock items</button></div>
+          <div class="stateblock only-loading" aria-label="Loading shopping list"><div class="skel" style="width:45%"></div><div class="skel" style="height:180px"></div></div>
+          <div class="stateblock only-error placeholder-box"><h3>Couldn’t load the list</h3><p>Check the VPN connection, then try again.</p><button type="button" class="btn-secondary" data-back-normal>Retry</button></div>
+        </section>
+
+        <!-- ============ REMINDERS ============ -->
+        <section class="screen" data-screen="reminders" aria-label="Reminders inbox">
+          <div class="only-normal">
+            <h2 class="screen-title">Reminders</h2>
+            <p class="subtitle">3 open · also sent to your phone and Telegram [PLACEHOLDER: bot name].</p>
+            <div class="card" id="reminder-list">
+              <div class="row" style="align-items:flex-start"><span class="grow"><span class="t">Electricity is overdue</span><span class="s" style="display:block">₹1,240 · was due Fri · Power Utility</span><span class="actions" style="margin-top:10px"><button type="button" class="btn-ghost" data-reminder-done>Complete</button><button type="button" class="btn-ghost" data-reminder-snooze>Snooze 1 day</button></span></span><span class="pill danger">Overdue</span></div>
+              <div class="row" style="border-top:1px solid var(--border);align-items:flex-start"><span class="grow"><span class="t">Milk expires tomorrow</span><span class="s" style="display:block">Fridge · 1 L left — use it or freeze it</span><span class="actions" style="margin-top:10px"><button type="button" class="btn-ghost" data-reminder-done>Complete</button><button type="button" class="btn-ghost" data-reminder-snooze>Snooze 1 day</button></span></span><span class="pill warn">Expiry</span></div>
+              <div class="row" style="border-top:1px solid var(--border);align-items:flex-start"><span class="grow"><span class="t">Rice is below minimum</span><span class="s" style="display:block">Pantry · 0.4 kg left of 1 kg minimum</span><span class="actions" style="margin-top:10px"><button type="button" class="btn-ghost" data-reminder-done>Complete</button><button type="button" class="btn-ghost" data-reminder-snooze>Snooze 1 week</button></span></span><span class="pill danger">Low stock</span></div>
+            </div>
+            <button type="button" class="btn-primary" style="width:100%">+ New reminder</button>
+          </div>
+          <div class="stateblock only-empty placeholder-box"><h3>All caught up</h3><p>No open reminders. Bill due dates, expiries and low stock will appear here.</p><button type="button" class="btn-secondary" data-back-normal>New reminder</button></div>
+          <div class="stateblock only-loading" aria-label="Loading reminders"><div class="skel" style="width:40%"></div><div class="skel" style="height:220px"></div></div>
+          <div class="stateblock only-error placeholder-box"><h3>Couldn’t load reminders</h3><p>Check the VPN connection, then try again.</p><button type="button" class="btn-secondary" data-back-normal>Retry</button></div>
+        </section>
+
+        <!-- ============ NOTES ============ -->
+        <section class="screen" data-screen="notes" aria-label="Notes">
+          <div class="only-normal">
+            <h2 class="screen-title">Notes</h2>
+            <p class="subtitle">Shared household notes · pinned first.</p>
+            <div class="searchbar"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input type="search" placeholder="Search notes" aria-label="Search notes"></div>
+            <div class="twocol">
+              <div class="card"><div class="row" style="align-items:flex-start"><span class="grow"><span class="t">Borewell service due</span><span class="note-body" style="display:block">Book before month-end. Last serviced [PLACEHOLDER: date].</span><span class="tag">home</span><span class="tag">maintenance</span></span><span class="pill ok">Pinned</span></div></div>
+              <div class="card"><div class="row" style="align-items:flex-start"><span class="grow"><span class="t">Guest room paint</span><span class="note-body" style="display:block">Shortlisted two shades — decide this weekend.</span><span class="tag">home</span></span></div></div>
+              <div class="card"><div class="row" style="align-items:flex-start"><span class="grow"><span class="t">Plumber visit</span><span class="note-body" style="display:block">Kitchen tap leaks again. Call before Friday.</span><span class="tag">maintenance</span></span></div></div>
+            </div>
+            <button type="button" class="btn-primary" style="width:100%">+ New note</button>
+          </div>
+          <div class="stateblock only-empty placeholder-box"><h3>No notes yet</h3><p>Write down the stuff everyone forgets — contacts, instructions, ideas.</p><button type="button" class="btn-primary" data-back-normal>New note</button></div>
+          <div class="stateblock only-loading" aria-label="Loading notes"><div class="skel" style="width:35%"></div><div class="skel" style="height:120px"></div><div class="skel" style="height:120px"></div></div>
+          <div class="stateblock only-error placeholder-box"><h3>Couldn’t load notes</h3><p>Check the VPN connection, then try again.</p><button type="button" class="btn-secondary" data-back-normal>Retry</button></div>
+        </section>
+
+        <!-- ============ SETTINGS ============ -->
+        <section class="screen" data-screen="settings" aria-label="Settings">
+          <div class="only-normal">
+            <h2 class="screen-title">Settings</h2>
+            <p class="subtitle">Household, members and notifications.</p>
+            <div class="group-label">Household</div>
+            <div class="card">
+              <div class="row"><span class="grow"><span class="t">Members</span><span class="s" style="display:block">You (Admin) · Partner (Member) [PLACEHOLDER: names]</span></span><button type="button" class="btn-ghost">Invite</button></div>
+              <div class="row" style="border-top:1px solid var(--border)"><span class="grow"><span class="t">Timezone</span><span class="s" style="display:block">[PLACEHOLDER: set at first login]</span></span></div>
+              <div class="row" style="border-top:1px solid var(--border)"><span class="grow"><span class="t">Default currency</span><span class="s" style="display:block">₹ INR [PLACEHOLDER: confirm]</span></span></div>
+            </div>
+            <div class="group-label">Notifications</div>
+            <div class="card">
+              <div class="row"><span class="grow"><span class="t">On this device</span><span class="s" style="display:block">Local notifications for bills, expiries and reminders</span></span><span class="pill ok">On</span></div>
+              <div class="row" style="border-top:1px solid var(--border)"><span class="grow"><span class="t">Telegram</span><span class="s" style="display:block">Linked · alerts also sent to Telegram [PLACEHOLDER: bot]</span></span><span class="pill ok">Linked</span></div>
+            </div>
+            <div class="group-label">Server</div>
+            <div class="card"><div class="row"><span class="grow"><span class="t">HomeOps server</span><span class="s" style="display:block">Reachable over VPN · backup nightly [PLACEHOLDER: details]</span></span><span class="pill ok">Healthy</span></div></div>
+            <p class="subtitle">Server management (containers, restart) arrives in Phase 2 — this prototype intentionally omits it.</p>
+          </div>
+          <div class="stateblock only-empty placeholder-box"><h3>Nothing to configure</h3><p>Household settings will appear here after first login.</p><button type="button" class="btn-secondary" data-back-normal>Back</button></div>
+          <div class="stateblock only-loading" aria-label="Loading settings"><div class="skel" style="width:40%"></div><div class="skel" style="height:160px"></div><div class="skel" style="height:120px"></div></div>
+          <div class="stateblock only-error placeholder-box"><h3>Couldn’t load settings</h3><p>Check the VPN connection, then try again.</p><button type="button" class="btn-secondary" data-back-normal>Retry</button></div>
+        </section>
+
+        </div></div>
+      </div>
+
+      <!-- Phone bottom nav -->
+      <nav class="bottomnav" aria-label="Primary">
+        <span class="navwrap"><button type="button" class="navitem active" data-go="dashboard"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z"/></svg>Home</button></span>
+        <span class="navwrap"><button type="button" class="navitem" data-go="bills"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 3h12v18l-2-1.5L14 21l-2-1.5L10 21l-2-1.5L6 21z"/><path d="M9 8h6M9 12h6"/></svg>Bills</button></span>
+        <span class="navwrap"><button type="button" class="navitem" data-go="grocery"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16l-1.5 12h-13z"/><path d="M8 7a4 4 0 0 1 8 0"/></svg>Grocery</button></span>
+        <span class="navwrap"><button type="button" class="navitem" data-go="shopping"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>List</button></span>
+        <span class="navwrap"><button type="button" class="navitem" data-go="reminders"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8M10.3 21a2 2 0 0 0 3.4 0"/></svg>Alerts</button><span class="badge" aria-hidden="true">3</span></span>
+      </nav>
+
+    </div>
+  </div>
+  <p class="stage-hint">Prototype only — sample data, no real bills, accounts or API calls. Use the State switcher above to review empty/loading/error/offline.</p>
+</div>
+
+<!-- Mark paid sheet -->
+<div class="scrim" id="pay-modal" role="dialog" aria-modal="true" aria-labelledby="pay-title">
+  <div class="sheet">
+    <h3 id="pay-title">Mark Electricity as paid</h3>
+    <p class="sub">This records the payment in history and creates the next monthly due date.</p>
+    <form id="pay-form">
+      <div class="field"><label for="pay-amount">Amount paid (₹)</label><input id="pay-amount" type="number" min="0" step="1" value="1240" required></div>
+      <div class="field"><label for="pay-date">Paid date</label><input id="pay-date" type="date" value="2026-12-06" required></div>
+      <div class="field"><label for="pay-method">Method</label><select id="pay-method"><option>UPI</option><option>Card</option><option>Bank transfer</option><option>Cash</option><option>Other</option></select></div>
+      <div class="field"><label for="pay-ref">Reference (optional)</label><input id="pay-ref" type="text" placeholder="e.g. last 4 digits"></div>
+      <div class="actions">
+        <button type="button" class="btn-secondary" data-close-modal>Cancel</button>
+        <button type="submit" class="btn-primary">Confirm payment</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Adjust stock sheet -->
+<div class="scrim" id="adjust-modal" role="dialog" aria-modal="true" aria-labelledby="adjust-title">
+  <div class="sheet">
+    <h3 id="adjust-title">Adjust stock</h3>
+    <p class="sub" id="adjust-sub">Milk · Fridge — changes are recorded in the stock history.</p>
+    <div class="field"><label>What happened?</label>
+      <div class="seg" style="width:100%" role="group" aria-label="Adjustment kind">
+        <button type="button" data-adj-kind="consume" aria-pressed="true" style="flex:1">Consume</button>
+        <button type="button" data-adj-kind="restock" aria-pressed="false" style="flex:1">Restock</button>
+        <button type="button" data-adj-kind="expired" aria-pressed="false" style="flex:1">Expired</button>
+      </div>
+    </div>
+    <div class="field"><label>Quantity (L)</label>
+      <div class="stepper"><button type="button" id="adj-minus" aria-label="Decrease quantity">−</button><span class="val" id="adj-qty">1</span><button type="button" id="adj-plus" aria-label="Increase quantity">+</button></div>
+    </div>
+    <div class="actions">
+      <button type="button" class="btn-secondary" data-close-modal>Cancel</button>
+      <button type="button" class="btn-primary" id="adjust-confirm">Save change</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  var frame = document.getElementById('frame');
+
+  function showScreen(name){
+    document.querySelectorAll('.screen').forEach(function(s){ s.classList.toggle('active', s.dataset.screen === name); });
+    document.querySelectorAll('[data-go]').forEach(function(b){
+      if (b.classList.contains('navitem')) b.classList.toggle('active', b.dataset.go === name);
+    });
+    window.scrollTo({top:0});
+  }
+  document.querySelectorAll('[data-go]').forEach(function(b){
+    b.addEventListener('click', function(){ showScreen(b.dataset.go); });
+  });
+
+  // Device toggle
+  document.querySelectorAll('[data-device]').forEach(function(b){
+    b.addEventListener('click', function(){
+      document.querySelectorAll('[data-device]').forEach(function(x){ x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
+      frame.classList.toggle('desktop', b.dataset.device === 'desktop');
+      frame.classList.toggle('phone', b.dataset.device !== 'desktop');
+    });
+  });
+
+  function setPressed(attr, val){
+    document.querySelectorAll('[' + attr + ']').forEach(function(x){ x.setAttribute('aria-pressed', x.getAttribute(attr) === val ? 'true' : 'false'); });
+  }
+  // State switcher + retry/back buttons
+  document.querySelectorAll('[data-setstate]').forEach(function(b){
+    b.addEventListener('click', function(){
+      document.body.dataset.state = b.dataset.setstate;
+      setPressed('data-setstate', b.dataset.setstate);
+    });
+  });
+  document.querySelectorAll('[data-back-normal]').forEach(function(b){
+    b.addEventListener('click', function(){
+      document.body.dataset.state = 'normal';
+      setPressed('data-setstate', 'normal');
+    });
+  });
+
+  // Modals
+  function openModal(id){ document.getElementById(id).classList.add('open'); }
+  function closeModal(el){ el.classList.remove('open'); }
+  document.querySelectorAll('[data-open-modal]').forEach(function(b){
+    b.addEventListener('click', function(){
+      var row = b.closest('.row');
+      if (row) {
+        var t = row.querySelector('.t');
+        if (t && b.dataset.openModal === 'adjust-modal') {
+          document.getElementById('adjust-sub').textContent = t.textContent + ' — changes are recorded in the stock history.';
+        }
+      }
+      openModal(b.dataset.openModal);
+    });
+  });
+  document.querySelectorAll('.scrim').forEach(function(s){
+    s.addEventListener('click', function(e){ if (e.target === s) closeModal(s); });
+    s.querySelectorAll('[data-close-modal]').forEach(function(b){ b.addEventListener('click', function(){ closeModal(s); }); });
+  });
+  document.addEventListener('keydown', function(e){
+    if (e.key === 'Escape') document.querySelectorAll('.scrim.open').forEach(closeModal);
+  });
+  document.getElementById('pay-form').addEventListener('submit', function(e){
+    e.preventDefault();
+    closeModal(document.getElementById('pay-modal'));
+    showScreen('bills');
+  });
+
+  // Adjust-stock kind + stepper (prototype only)
+  var qty = 1;
+  document.querySelectorAll('[data-adj-kind]').forEach(function(b){
+    b.addEventListener('click', function(){
+      document.querySelectorAll('[data-adj-kind]').forEach(function(x){ x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
+    });
+  });
+  function renderQty(){ document.getElementById('adj-qty').textContent = qty; }
+  document.getElementById('adj-minus').addEventListener('click', function(){ qty = Math.max(1, qty - 1); renderQty(); });
+  document.getElementById('adj-plus').addEventListener('click', function(){ qty = Math.min(999, qty + 1); renderQty(); });
+  document.getElementById('adjust-confirm').addEventListener('click', function(){ closeModal(document.getElementById('adjust-modal')); });
+
+  // Grocery location filter
+  document.querySelectorAll('[data-filter]').forEach(function(b){
+    b.addEventListener('click', function(){
+      document.querySelectorAll('[data-filter]').forEach(function(x){ x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
+      var f = b.dataset.filter;
+      document.querySelectorAll('#grocery-list .row').forEach(function(r){
+        r.style.display = (f === 'all' || r.dataset.location === f) ? '' : 'none';
+      });
+    });
+  });
+
+  // Shopping check toggles
+  document.querySelectorAll('.check').forEach(function(c){
+    c.addEventListener('click', function(){
+      var on = c.getAttribute('aria-checked') !== 'true';
+      c.setAttribute('aria-checked', on ? 'true' : 'false');
+      var row = c.closest('.row');
+      var name = row ? row.querySelector('.shop-name') : null;
+      if (name) name.classList.toggle('done-text', on);
+    });
+  });
+
+  // Reminder complete / snooze (prototype feedback)
+  document.querySelectorAll('[data-reminder-done]').forEach(function(b){
+    b.addEventListener('click', function(){
+      var row = b.closest('.row'); if (!row) return;
+      var t = row.querySelector('.t'); if (t) t.textContent += ' — done';
+      row.style.opacity = '.55';
+      row.querySelectorAll('button').forEach(function(x){ x.disabled = true; });
+    });
+  });
+  document.querySelectorAll('[data-reminder-snooze]').forEach(function(b){
+    b.addEventListener('click', function(){
+      var row = b.closest('.row'); if (!row) return;
+      var t = row.querySelector('.t'); if (t) t.textContent += ' — snoozed';
+      row.style.opacity = '.55';
+      row.querySelectorAll('button').forEach(function(x){ x.disabled = true; });
+    });
+  });
+})();
+</script>
+</body>
+</html>
