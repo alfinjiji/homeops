@@ -1,0 +1,117 @@
+/// Runtime config from environment. Secrets never come from anywhere else.
+class Config {
+  final String databaseUrl; // postgres://user:pass@host:port/db
+  final String jwtSecret;
+  final int port;
+  final String bindAddress;
+  final String? telegramBotToken;
+  final String? bootstrapEmail;
+  final String? bootstrapPassword;
+  final String? bootstrapDisplayName;
+  final String defaultTimezone;
+  final String defaultCurrency;
+  final String migrationsDir;
+  // Phase 2 (server/docker): filled in by the Phase 2 branch.
+  final String dockerApiUrl;
+  final String dockerAllowList; // comma-separated compose projects/services
+  // Phase 3 (email/receipts): filled in by the Phase 3 branch.
+  final String? smtpHost;
+  final int smtpPort;
+  final String? smtpUser;
+  final String? smtpPassword;
+  final String smtpFrom;
+  final String receiptsDir;
+
+  const Config({
+    required this.databaseUrl,
+    required this.jwtSecret,
+    this.port = 8080,
+    this.bindAddress = '0.0.0.0',
+    this.telegramBotToken,
+    this.bootstrapEmail,
+    this.bootstrapPassword,
+    this.bootstrapDisplayName,
+    this.defaultTimezone = 'UTC',
+    this.defaultCurrency = 'INR',
+    this.migrationsDir = 'migrations',
+    this.dockerApiUrl = 'http://docker-proxy:2375',
+    this.dockerAllowList = '',
+    this.smtpHost,
+    this.smtpPort = 587,
+    this.smtpUser,
+    this.smtpPassword,
+    this.smtpFrom = 'homeops@localhost',
+    this.receiptsDir = '/data/receipts',
+  });
+
+  factory Config.fromEnv(Map<String, String> env) {
+    final jwt = env['JWT_SECRET'];
+    if (jwt == null || jwt.length < 16) {
+      throw StateError('JWT_SECRET must be set and at least 16 characters');
+    }
+    final db = env['DATABASE_URL'];
+    if (db == null || db.isEmpty) {
+      throw StateError('DATABASE_URL must be set');
+    }
+    return Config(
+      databaseUrl: db,
+      jwtSecret: jwt,
+      port: int.tryParse(env['PORT'] ?? '') ?? 8080,
+      bindAddress: env['BIND_ADDRESS'] ?? '127.0.0.1',
+      telegramBotToken: env['TELEGRAM_BOT_TOKEN'],
+      bootstrapEmail: env['BOOTSTRAP_ADMIN_EMAIL'],
+      bootstrapPassword: env['BOOTSTRAP_ADMIN_PASSWORD'],
+      bootstrapDisplayName: env['BOOTSTRAP_ADMIN_NAME'],
+      defaultTimezone: env['HOMEOPS_TIMEZONE'] ?? 'UTC',
+      defaultCurrency: (env['HOMEOPS_CURRENCY'] ?? 'INR').toUpperCase(),
+      migrationsDir: env['MIGRATIONS_DIR'] ?? 'migrations',
+      dockerApiUrl: env['DOCKER_API_URL'] ?? 'http://docker-proxy:2375',
+      dockerAllowList: env['DOCKER_ALLOW_LIST'] ?? '',
+      smtpHost: env['SMTP_HOST'],
+      smtpPort: int.tryParse(env['SMTP_PORT'] ?? '') ?? 587,
+      smtpUser: env['SMTP_USER'],
+      smtpPassword: env['SMTP_PASSWORD'],
+      smtpFrom: env['SMTP_FROM'] ?? 'homeops@localhost',
+      receiptsDir: env['RECEIPTS_DIR'] ?? '/data/receipts',
+    );
+  }
+}
+
+/// Minimal timezone handling without a tz database dependency:
+/// supports 'UTC', fixed offsets ('UTC+05:30', '+05:30') and a small map of
+/// common IANA names at their standard offset. Reminder *display* happens
+/// on-device in the local timezone; this is only for scheduling 09:00
+/// household-local reminder times. Extend the map as needed.
+Duration tzOffsetFor(String zone) {
+  final z = zone.trim();
+  if (z.isEmpty || z == 'UTC' || z == 'Etc/UTC' || z == 'Z') return Duration.zero;
+  final m = RegExp(r'^(?:UTC)?([+-])(\d{1,2})(?::?(\d{2}))?$').firstMatch(z);
+  if (m != null) {
+    final sign = m.group(1) == '-' ? -1 : 1;
+    final h = int.parse(m.group(2)!);
+    final min = int.parse(m.group(3) ?? '0');
+    return Duration(minutes: sign * (h * 60 + min));
+  }
+  const known = <String, Duration>{
+    'Asia/Kolkata': Duration(hours: 5, minutes: 30),
+    'Asia/Colombo': Duration(hours: 5, minutes: 30),
+    'Asia/Dubai': Duration(hours: 4),
+    'Asia/Singapore': Duration(hours: 8),
+    'Asia/Tokyo': Duration(hours: 9),
+    'Australia/Sydney': Duration(hours: 10),
+    'Europe/London': Duration(hours: 1), // BST approx; winter is off by 1h
+    'Europe/Berlin': Duration(hours: 2), // CEST approx
+    'America/New_York': Duration(hours: -4),
+    'America/Chicago': Duration(hours: -5),
+    'America/Denver': Duration(hours: -6),
+    'America/Los_Angeles': Duration(hours: -7),
+  };
+  return known[z] ?? Duration.zero;
+}
+
+/// 09:00 household-local on [localDate] (date-only) as a UTC instant.
+DateTime atNineAmHousehold(DateTime localDate, String zone) {
+  final offset = tzOffsetFor(zone);
+  final localNine = DateTime.utc(localDate.year, localDate.month, localDate.day, 9);
+  return localNine.subtract(offset);
+}

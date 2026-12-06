@@ -1,0 +1,224 @@
+import 'package:shelf/shelf.dart';
+
+import 'auth_service.dart';
+import 'common.dart';
+import 'db.dart';
+import 'errors.dart';
+import 'helpers.dart';
+import 'security.dart';
+
+class HouseholdHandler {
+  final Db db;
+  final AuthService auth;
+  HouseholdHandler(this.db, this.auth);
+
+  Future<Response> getHousehold(Request req, AuthUser user) async {
+    final hid = await resolveHousehold(
+        auth, user, req.url.queryParameters['household_id']);
+    final h = await auth.householdRow(hid);
+    return jsonOk({
+      'id': h['id'].toString(),
+      'name': h['name'],
+      'timezone': h['timezone'],
+      'default_currency': h['default_currency'],
+    });
+  }
+
+  Future<Response> patchHousehold(Request req, AuthUser user) async {
+    final b = await readJsonBody(req);
+    final hid = await resolveHousehold(
+        auth, user, b['household_id']?.toString(), adminOnly: true);
+    final sets = <String>[];
+    final params = <String, Object?>{'id': hid};
+    if (b.containsKey('name')) {
+      sets.add('name=@n');
+      params['n'] = reqString(b, 'name');
+    }
+    if (b.containsKey('timezone')) {
+      sets.add('timezone=@tz');
+      params['tz'] = reqString(b, 'timezone');
+    }
+    if (b.containsKey('default_currency')) {
+      final c = reqString(b, 'default_currency').toUpperCase();
+      if (!RegExp(r'^[A-Z]{3}$').hasMatch(c)) {
+        throw ApiException.unprocessable('default_currency must be 3 letters');
+      }
+      sets.add('default_currency=@cur');
+      params['cur'] = c;
+    }
+    if (sets.isEmpty) throw ApiException.badRequest('no fields to update');
+    final rows = await db.query(
+        'UPDATE households SET ${sets.join(', ')} WHERE id=@id RETURNING *', params);
+    await audit(db, hid, user.id, 'household', hid, 'updated');
+    final h = rows.first;
+    return jsonOk({
+      'id': h['id'].toString(),
+      'name': h['name'],
+      'timezone': h['timezone'],
+      'default_currency': h['default_currency'],
+    });
+  }
+
+  Future<Response> listMembers(Request req, AuthUser user) async {
+    final hid = await resolveHousehold(
+        auth, user, req.url.queryParameters['household_id']);
+    final rows = await db.query('''
+      SELECT u.*, hm.role AS role FROM household_members hm
+      JOIN users u ON u.id = hm.user_id
+      WHERE hm.household_id=@h ORDER BY u.display_name
+    ''', {'h': hid});
+    return jsonOk({
+      'items': rows.map((r) => {...userPublicJson(r), 'role': r['role']}).toList()
+    });
+  }
+
+  Future<Response> patchMember(
+      Request req, AuthUser user, String memberUserId) async {
+    final b = await readJsonBody(req);
+    final hid = await resolveHousehold(
+        auth, user, b['household_id']?.toString(), adminOnly: true);
+    final target = await db.queryOne(
+        'SELECT role FROM household_members WHERE household_id=@h AND user_id=@u',
+        {'h': hid, 'u': memberUserId});
+    if (target == null) throw ApiException.notFound('member not found');
+    if (b.containsKey('role')) {
+      final role = reqString(b, 'role');
+      if (role != 'admin' && role != 'member') {
+        throw ApiException.unprocessable('role must be admin or member');
+      }
+      await db.query(
+          'UPDATE household_members SET role=@r WHERE household_id=@h AND user_id=@u',
+          {'r': role, 'h': hid, 'u': memberUserId});
+      await audit(db, hid, user.id, 'household_member', memberUserId, 'role_$role');
+    }
+    if (b.containsKey('is_active')) {
+      final active = optBool(b, 'is_active', true);
+      if (!active && memberUserId == user.id) {
+        throw ApiException.unprocessable('you cannot deactivate yourself');
+      }
+      await db.query('UPDATE users SET is_active=@a WHERE id=@u',
+          {'a': active, 'u': memberUserId});
+      await audit(db, hid, user.id, 'user', memberUserId, active ? 'activated' : 'deactivated');
+    }
+    final row = await db.queryOne('''
+      SELECT u.*, hm.role AS role FROM household_members hm
+      JOIN users u ON u.id = hm.user_id
+      WHERE hm.household_id=@h AND hm.user_id=@u
+    ''', {'h': hid, 'u': memberUserId});
+    return jsonOk({...userPublicJson(row!), 'role': row['role']});
+  }
+
+  Future<Response> createInvite(Request req, AuthUser user) async {
+    final b = await readJsonBody(req);
+    final hid = await resolveHousehold(
+        auth, user, b['household_id']?.toString(), adminOnly: true);
+    final email = reqString(b, 'email');
+    final role = optString(b, 'role') ?? 'member';
+    if (role != 'admin' && role != 'member') {
+      throw ApiException.unprocessable('role must be admin or member');
+    }
+    final code = await auth.createInvite(hid, email, role, user.id);
+    return jsonOk({
+      'code': code,
+      'email': email,
+      'role': role,
+      'expires_in_hours': 48,
+    }, status: 201);
+  }
+
+  /// Generates a 6-digit Telegram link code for the current user (10 min).
+  Future<Response> telegramLinkCode(Request req, AuthUser user) async {
+    final code = randomNumericCode(6);
+    final exp = DateTime.now().toUtc().add(const Duration(minutes: 10));
+    await db.query('''
+      UPDATE users SET telegram_link_code_hash=@h, telegram_link_expires_at=@exp
+      WHERE id=@u
+    ''', {'h': sha256Hex(code), 'exp': exp, 'u': user.id});
+    return jsonOk({
+      'code': code,
+      'expires_at': exp.toIso8601String(),
+      'instruction': 'Send /link $code to the HomeOps Telegram bot',
+    }, status: 201);
+  }
+
+  Future<Response> dashboard(Request req, AuthUser user) async {
+    final hid = await resolveHousehold(
+        auth, user, req.url.queryParameters['household_id']);
+    final h = await auth.householdRow(hid);
+    final tz = h['timezone'].toString();
+    final now = DateTime.now().toUtc();
+    final today = householdToday(tz, now);
+    final in7 = today.add(const Duration(days: 7));
+    final in3 = today.add(const Duration(days: 3));
+
+    Future<int> count(String sql, Map<String, Object?> p) async {
+      final r = await db.queryOne(sql, p);
+      return asInt(r?['c']) ?? 0;
+    }
+
+    final overdue = await count('''
+      SELECT count(*) AS c FROM bill_occurrences o JOIN bills b ON b.id=o.bill_id
+      WHERE b.household_id=@h AND b.archived_at IS NULL AND o.paid_at IS NULL
+        AND o.status='upcoming' AND o.due_date < @today
+    ''', {'h': hid, 'today': today});
+    final dueWeek = await count('''
+      SELECT count(*) AS c FROM bill_occurrences o JOIN bills b ON b.id=o.bill_id
+      WHERE b.household_id=@h AND b.archived_at IS NULL AND o.paid_at IS NULL
+        AND o.status='upcoming' AND o.due_date >= @today AND o.due_date <= @in7
+    ''', {'h': hid, 'today': today, 'in7': in7});
+    final expiring = await count('''
+      SELECT count(*) AS c FROM grocery_items
+      WHERE household_id=@h AND archived_at IS NULL AND expiry_date IS NOT NULL
+        AND expiry_date >= @today AND expiry_date <= @in3 AND quantity > 0
+    ''', {'h': hid, 'today': today, 'in3': in3});
+    final expired = await count('''
+      SELECT count(*) AS c FROM grocery_items
+      WHERE household_id=@h AND archived_at IS NULL AND expiry_date IS NOT NULL
+        AND expiry_date < @today AND quantity > 0
+    ''', {'h': hid, 'today': today});
+    final low = await count('''
+      SELECT count(*) AS c FROM grocery_items
+      WHERE household_id=@h AND archived_at IS NULL
+        AND low_stock_threshold IS NOT NULL AND quantity < low_stock_threshold
+    ''', {'h': hid});
+    final openReminders = await count('''
+      SELECT count(*) AS c FROM reminders
+      WHERE household_id=@h AND status IN ('pending','snoozed')
+    ''', {'h': hid});
+
+    final upcoming = await db.query('''
+      SELECT o.*, b.name AS bill_name, b.currency AS bill_currency
+      FROM bill_occurrences o JOIN bills b ON b.id=o.bill_id
+      WHERE b.household_id=@h AND b.archived_at IS NULL AND o.status='upcoming'
+      ORDER BY o.due_date ASC LIMIT 5
+    ''', {'h': hid});
+    final recent = await db.query('''
+      SELECT o.*, b.name AS bill_name, b.currency AS bill_currency
+      FROM bill_occurrences o JOIN bills b ON b.id=o.bill_id
+      WHERE b.household_id=@h AND o.paid_at IS NOT NULL
+      ORDER BY o.paid_at DESC, o.due_date DESC LIMIT 5
+    ''', {'h': hid});
+
+    Map<String, Object?> occWithBill(Map<String, Object?> r) => {
+          ...occurrenceJson(r, today),
+          'bill_name': r['bill_name'],
+          'currency': r['bill_currency'],
+        };
+
+    return jsonOk({
+      'household_id': hid,
+      'timezone': tz,
+      'today': isoDate(today),
+      'counts': {
+        'overdue_bills': overdue,
+        'due_this_week': dueWeek,
+        'expiring_soon': expiring,
+        'expired_items': expired,
+        'low_stock_items': low,
+        'open_reminders': openReminders,
+      },
+      'upcoming_bills': upcoming.map(occWithBill).toList(),
+      'recent_payments': recent.map(occWithBill).toList(),
+    });
+  }
+}

@@ -1,0 +1,544 @@
+import 'package:homeops_shared/homeops_shared.dart';
+import 'package:shelf/shelf.dart';
+
+import 'auth_service.dart';
+import 'common.dart';
+import 'db.dart';
+import 'errors.dart';
+import 'helpers.dart';
+
+const _locations = {'pantry', 'fridge', 'freezer', 'other'};
+
+class GroceryHandler {
+  final Db db;
+  final AuthService auth;
+  GroceryHandler(this.db, this.auth);
+
+  Future<DateTime> _today(String householdId) async {
+    final h = await auth.householdRow(householdId);
+    return householdToday(h['timezone'].toString(), DateTime.now().toUtc());
+  }
+
+  Map<String, Object?> itemJson(Map<String, Object?> r, DateTime today) {
+    final qty = asDouble(r['quantity']) ?? 0;
+    final threshold = asDouble(r['low_stock_threshold']);
+    final expiry = asDate(r['expiry_date']);
+    String expiryStatus = 'none';
+    int? daysToExpiry;
+    if (expiry != null) {
+      daysToExpiry = Dates.daysBetween(today, expiry);
+      if (daysToExpiry < 0) {
+        expiryStatus = 'expired';
+      } else if (daysToExpiry <= 3) {
+        expiryStatus = 'expiring_soon';
+      } else {
+        expiryStatus = 'ok';
+      }
+    }
+    return {
+      'id': r['id'].toString(),
+      'household_id': r['household_id'].toString(),
+      'category_id': r['category_id']?.toString(),
+      'name': r['name'],
+      'location': r['location'],
+      'unit': r['unit'],
+      'quantity': qty,
+      'low_stock_threshold': threshold,
+      'is_low_stock': threshold != null && qty < threshold,
+      'expiry_date': expiry == null ? null : isoDate(expiry),
+      'expiry_status': expiryStatus,
+      'days_to_expiry': daysToExpiry,
+      'notes': r['notes'],
+    };
+  }
+
+  Future<Map<String, Object?>> _item(String id, String hid) async {
+    final r = await db.queryOne(
+        'SELECT * FROM grocery_items WHERE id=@id AND household_id=@h AND archived_at IS NULL',
+        {'id': id, 'h': hid});
+    if (r == null) throw ApiException.notFound('grocery item not found');
+    return r;
+  }
+
+  Future<void> _checkCategory(String? catId, String hid) async {
+    if (catId == null) return;
+    final r = await db.queryOne(
+        'SELECT id FROM categories WHERE id=@id AND household_id=@h AND kind=@k',
+        {'id': catId, 'h': hid, 'k': 'grocery'});
+    if (r == null) throw ApiException.unprocessable('unknown grocery category');
+  }
+
+  String _location(Map<String, Object?> b) {
+    final loc = reqString(b, 'location');
+    if (!_locations.contains(loc)) {
+      throw ApiException.unprocessable('location must be one of $_locations');
+    }
+    return loc;
+  }
+
+  Future<Response> list(Request req, AuthUser user) async {
+    final hid = await resolveHousehold(
+        auth, user, req.url.queryParameters['household_id']);
+    final today = await _today(hid);
+    final page = Page.fromRequest(req);
+    final loc = req.url.queryParameters['location'];
+    final q = (req.url.queryParameters['q'] ?? '').trim();
+    final rows = await db.query('''
+      SELECT * FROM grocery_items
+      WHERE household_id=@h AND archived_at IS NULL
+        AND (@loc::text IS NULL OR location=@loc::text)
+        AND (@q::text = '' OR name ILIKE @qp)
+      ORDER BY location, name
+      LIMIT @lim OFFSET @off
+    ''', {
+      'h': hid, 'loc': loc, 'q': q,
+      'qp': '%${q.replaceAll('%', r'\%').replaceAll('_', r'\_')}%',
+      'lim': page.limit + 1, 'off': page.offset,
+    });
+    return jsonOk(page.envelope(
+        rows.map((r) => itemJson(r, today)).toList(), rows.length));
+  }
+
+  Future<Response> create(Request req, AuthUser user) async {
+    final b = await readJsonBody(req);
+    final hid = await resolveHousehold(auth, user, b['household_id']?.toString());
+    final today = await _today(hid);
+    final name = reqString(b, 'name');
+    final location = _location(b);
+    final unit = reqString(b, 'unit');
+    final qty = (b['quantity'] as num?)?.toDouble() ?? 0;
+    if (qty < 0) throw ApiException.unprocessable('quantity must be >= 0');
+    final threshold = (b['low_stock_threshold'] as num?)?.toDouble();
+    if (threshold != null && threshold < 0) {
+      throw ApiException.unprocessable('low_stock_threshold must be >= 0');
+    }
+    final expiry = b['expiry_date'] == null
+        ? null
+        : parseBodyDate(b['expiry_date'], 'expiry_date');
+    final catId = optString(b, 'category_id');
+    await _checkCategory(catId, hid);
+    final dup = await db.queryOne('''
+      SELECT id FROM grocery_items
+      WHERE household_id=@h AND lower(name)=lower(@n) AND location=@l AND archived_at IS NULL
+    ''', {'h': hid, 'n': name, 'l': location});
+    if (dup != null) {
+      throw ApiException.conflict('item with this name already exists in $location');
+    }
+    final row = await db.queryOne('''
+      INSERT INTO grocery_items(household_id, category_id, name, location, unit,
+        quantity, low_stock_threshold, expiry_date, notes)
+      VALUES (@h,@cat,@name,@loc,@unit,@qty,@thr,@exp,@notes) RETURNING *
+    ''', {
+      'h': hid, 'cat': catId, 'name': name, 'loc': location, 'unit': unit,
+      'qty': qty, 'thr': threshold, 'exp': expiry, 'notes': optString(b, 'notes'),
+    });
+    if (row == null) throw ApiException.internal('grocery insert failed');
+    if (qty != 0) {
+      await db.query('''
+        INSERT INTO stock_movements(grocery_item_id, delta, kind, actor_id, note)
+        VALUES (@i,@d,'restock',@a,@n)
+      ''', {'i': row['id'].toString(), 'd': qty, 'a': user.id, 'n': 'initial stock'});
+    }
+    return jsonOk(itemJson(row, today), status: 201);
+  }
+
+  Future<Response> getOne(Request req, AuthUser user, String id) async {
+    final hid = await resolveHousehold(
+        auth, user, req.url.queryParameters['household_id']);
+    final today = await _today(hid);
+    return jsonOk(itemJson(await _item(id, hid), today));
+  }
+
+  Future<Response> patch(Request req, AuthUser user, String id) async {
+    final b = await readJsonBody(req);
+    final hid = await resolveHousehold(auth, user, b['household_id']?.toString());
+    final today = await _today(hid);
+    final cur = await _item(id, hid);
+    final sets = <String>{};
+    final params = <String, Object?>{'id': id};
+    void setField(String col, Object? val, String p) {
+      sets.add('$col=@$p');
+      params[p] = val;
+    }
+
+    if (b.containsKey('name')) setField('name', reqString(b, 'name'), 'name');
+    if (b.containsKey('location')) setField('location', _location(b), 'loc');
+    if (b.containsKey('unit')) setField('unit', reqString(b, 'unit'), 'unit');
+    if (b.containsKey('notes')) setField('notes', optString(b, 'notes'), 'notes');
+    if (b.containsKey('low_stock_threshold')) {
+      final t = (b['low_stock_threshold'] as num?)?.toDouble();
+      if (t != null && t < 0) throw ApiException.unprocessable('threshold must be >= 0');
+      setField('low_stock_threshold', t, 'thr');
+    }
+    if (b.containsKey('expiry_date')) {
+      setField('expiry_date',
+          b['expiry_date'] == null ? null : parseBodyDate(b['expiry_date'], 'expiry_date'), 'exp');
+    }
+    if (b.containsKey('category_id')) {
+      final cat = optString(b, 'category_id');
+      await _checkCategory(cat, hid);
+      setField('category_id', cat, 'cat');
+    }
+    if (sets.isEmpty) throw ApiException.badRequest('no fields to update');
+    final newName = (params['name'] as String?) ?? cur['name'].toString();
+    final newLoc = (params['loc'] as String?) ?? cur['location'].toString();
+    final dup = await db.queryOne('''
+      SELECT id FROM grocery_items
+      WHERE household_id=@h AND lower(name)=lower(@n) AND location=@l
+        AND archived_at IS NULL AND id <> @id
+    ''', {'h': hid, 'n': newName, 'l': newLoc, 'id': id});
+    if (dup != null) throw ApiException.conflict('duplicate item name in location');
+    final rows = await db.query(
+        'UPDATE grocery_items SET ${sets.join(', ')} WHERE id=@id RETURNING *', params);
+    return jsonOk(itemJson(rows.first, today));
+  }
+
+  Future<Response> archive(Request req, AuthUser user, String id) async {
+    final hid = await resolveHousehold(
+        auth, user, req.url.queryParameters['household_id']);
+    await _item(id, hid);
+    await db.query('UPDATE grocery_items SET archived_at=now() WHERE id=@id',
+        {'id': id});
+    return jsonOk({'id': id, 'archived': true});
+  }
+
+  Map<String, Object?> movementJson(Map<String, Object?> r) => {
+        'id': r['id'].toString(),
+        'grocery_item_id': r['grocery_item_id'].toString(),
+        'delta': asDouble(r['delta']),
+        'kind': r['kind'],
+        'actor_id': r['actor_id'].toString(),
+        'shopping_item_id': r['shopping_item_id']?.toString(),
+        'note': r['note'],
+        'created_at': asDateTime(r['created_at'])?.toIso8601String(),
+      };
+
+  Future<Response> movements(Request req, AuthUser user, String id) async {
+    final hid = await resolveHousehold(
+        auth, user, req.url.queryParameters['household_id']);
+    await _item(id, hid);
+    final page = Page.fromRequest(req);
+    final rows = await db.query('''
+      SELECT * FROM stock_movements WHERE grocery_item_id=@i
+      ORDER BY created_at DESC LIMIT @lim OFFSET @off
+    ''', {'i': id, 'lim': page.limit + 1, 'off': page.offset});
+    return jsonOk(page.envelope(
+        rows.map(movementJson).toList(), rows.length));
+  }
+
+  /// Transactional stock change: locks the item row, writes movement + qty.
+  Future<Map<String, Object?>> applyAdjust(
+      Tx tx, String itemId, double delta, String kind, String actorId,
+      {String? note, String? shoppingItemId, String? clientOpId}) async {
+    final item = await tx.queryOne(
+        'SELECT * FROM grocery_items WHERE id=@id FOR UPDATE', {'id': itemId});
+    if (item == null) throw ApiException.notFound('grocery item not found');
+    if (clientOpId != null) {
+      // Offline-sync idempotency: a retried queued op returns the original
+      // movement instead of applying the delta twice.
+      final existing = await tx.queryOne(
+          'SELECT * FROM stock_movements WHERE client_op_id=@op',
+          {'op': clientOpId});
+      if (existing != null) return existing;
+    }
+    final newQty = (asDouble(item['quantity']) ?? 0) + delta;
+    if (newQty < 0) {
+      throw ApiException.unprocessable('quantity cannot go below 0');
+    }
+    if (kind == 'adjust' && (note == null || note.isEmpty)) {
+      throw ApiException.unprocessable('adjust requires a note (reason)');
+    }
+    await tx.execute('UPDATE grocery_items SET quantity=@q WHERE id=@id',
+        {'q': newQty, 'id': itemId});
+    final mv = await tx.queryOne('''
+      INSERT INTO stock_movements(grocery_item_id, delta, kind, actor_id, shopping_item_id, client_op_id, note)
+      VALUES (@i,@d,@k,@a,@s,@op,@n) RETURNING *
+    ''', {
+      'i': itemId, 'd': delta, 'k': kind, 'a': actorId,
+      's': shoppingItemId, 'op': clientOpId, 'n': note,
+    });
+    return mv!;
+  }
+
+  Future<Response> adjust(Request req, AuthUser user, String id) async {
+    final b = await readJsonBody(req);
+    final hid = await resolveHousehold(auth, user, b['household_id']?.toString());
+    final today = await _today(hid);
+    await _item(id, hid);
+    final deltaRaw = b['delta'];
+    if (deltaRaw is! num) {
+      throw ApiException.unprocessable('delta must be a number');
+    }
+    final delta = deltaRaw.toDouble();
+    if (delta == 0) throw ApiException.unprocessable('delta must be non-zero');
+    final kind = reqString(b, 'kind');
+    if (!{'restock', 'consume', 'adjust', 'expired', 'purchase'}.contains(kind)) {
+      throw ApiException.unprocessable('invalid kind');
+    }
+    final shoppingItemId = optString(b, 'shopping_item_id');
+    late Map<String, Object?> movement;
+    late Map<String, Object?> updated;
+    await db.transaction<void>((tx) async {
+      movement = await applyAdjust(tx, id, delta, kind, user.id,
+          note: optString(b, 'note'),
+          shoppingItemId: shoppingItemId,
+          clientOpId: optString(b, 'client_op_id'));
+      updated = (await tx.queryOne(
+          'SELECT * FROM grocery_items WHERE id=@id', {'id': id}))!;
+    });
+    await audit(db, hid, user.id, 'grocery_item', id, 'stock_$kind', {
+      'delta': delta,
+      'movement_id': movement['id'].toString(),
+    });
+    return jsonOk({
+      'item': itemJson(updated, today),
+      'movement': movementJson(movement),
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Shopping lists
+  // -------------------------------------------------------------------------
+
+  Map<String, Object?> shoppingItemJson(Map<String, Object?> r) => {
+        'id': r['id'].toString(),
+        'list_id': r['list_id'].toString(),
+        'grocery_item_id': r['grocery_item_id']?.toString(),
+        'name': r['name'],
+        'quantity_needed': asDouble(r['quantity_needed']),
+        'unit': r['unit'],
+        'checked': r['checked'] == true,
+        'checked_by': r['checked_by']?.toString(),
+        'checked_at': asDateTime(r['checked_at'])?.toIso8601String(),
+        'added_by': r['added_by'].toString(),
+      };
+
+  Future<Map<String, Object?>> _listRow(String id, String hid) async {
+    final r = await db.queryOne(
+        'SELECT * FROM shopping_lists WHERE id=@id AND household_id=@h',
+        {'id': id, 'h': hid});
+    if (r == null) throw ApiException.notFound('shopping list not found');
+    return r;
+  }
+
+  Future<Response> listLists(Request req, AuthUser user) async {
+    final hid = await resolveHousehold(
+        auth, user, req.url.queryParameters['household_id']);
+    final rows = await db.query('''
+      SELECT * FROM shopping_lists WHERE household_id=@h
+      ORDER BY created_at DESC LIMIT 50
+    ''', {'h': hid});
+    final out = <Object?>[];
+    for (final r in rows) {
+      final items = await db.query(
+          'SELECT * FROM shopping_items WHERE list_id=@l ORDER BY created_at',
+          {'l': r['id'].toString()});
+      out.add({
+        'id': r['id'].toString(),
+        'name': r['name'],
+        'status': r['status'],
+        'created_at': asDateTime(r['created_at'])?.toIso8601String(),
+        'items': items.map(shoppingItemJson).toList(),
+      });
+    }
+    return jsonOk({'items': out});
+  }
+
+  Future<Response> createList(Request req, AuthUser user) async {
+    final b = await readJsonBody(req);
+    final hid = await resolveHousehold(auth, user, b['household_id']?.toString());
+    final name = optString(b, 'name') ?? 'Shopping';
+    final row = await db.queryOne('''
+      INSERT INTO shopping_lists(household_id, name) VALUES (@h,@n) RETURNING *
+    ''', {'h': hid, 'n': name});
+    return jsonOk({
+      'id': row!['id'].toString(),
+      'household_id': hid,
+      'name': row['name'],
+      'status': row['status'],
+      'items': <Object?>[],
+    }, status: 201);
+  }
+
+  Future<Response> getList(Request req, AuthUser user, String id) async {
+    final hid = await resolveHousehold(
+        auth, user, req.url.queryParameters['household_id']);
+    final r = await _listRow(id, hid);
+    final items = await db.query(
+        'SELECT * FROM shopping_items WHERE list_id=@l ORDER BY created_at', {'l': id});
+    return jsonOk({
+      'id': r['id'].toString(),
+      'name': r['name'],
+      'status': r['status'],
+      'items': items.map(shoppingItemJson).toList(),
+    });
+  }
+
+  Future<Response> addItem(Request req, AuthUser user, String listId) async {
+    final b = await readJsonBody(req);
+    final hid = await resolveHousehold(auth, user, b['household_id']?.toString());
+    await _listRow(listId, hid);
+    final giId = optString(b, 'grocery_item_id');
+    if (giId != null) await _item(giId, hid);
+    final row = await db.queryOne('''
+      INSERT INTO shopping_items(list_id, grocery_item_id, name, quantity_needed, unit, added_by)
+      VALUES (@l,@g,@n,@q,@u,@by) RETURNING *
+    ''', {
+      'l': listId, 'g': giId, 'n': reqString(b, 'name'),
+      'q': (b['quantity_needed'] as num?)?.toDouble(),
+      'u': optString(b, 'unit'), 'by': user.id,
+    });
+    return jsonOk(shoppingItemJson(row!), status: 201);
+  }
+
+  Future<Response> patchItem(
+      Request req, AuthUser user, String listId, String itemId) async {
+    final b = await readJsonBody(req);
+    final hid = await resolveHousehold(auth, user, b['household_id']?.toString());
+    await _listRow(listId, hid);
+    final cur = await db.queryOne(
+        'SELECT * FROM shopping_items WHERE id=@id AND list_id=@l',
+        {'id': itemId, 'l': listId});
+    if (cur == null) throw ApiException.notFound('shopping item not found');
+    final sets = <String>[];
+    final params = <String, Object?>{'id': itemId};
+    if (b.containsKey('checked')) {
+      final checked = optBool(b, 'checked', false);
+      sets.add('checked=@checked');
+      params['checked'] = checked;
+      sets.add('checked_by=@by');
+      params['by'] = checked ? user.id : null;
+      sets.add('checked_at=${checked ? 'now()' : 'NULL'}');
+    }
+    if (b.containsKey('name')) {
+      sets.add('name=@name');
+      params['name'] = reqString(b, 'name');
+    }
+    if (b.containsKey('quantity_needed')) {
+      sets.add('quantity_needed=@q');
+      params['q'] = (b['quantity_needed'] as num?)?.toDouble();
+    }
+    if (sets.isEmpty) throw ApiException.badRequest('no fields to update');
+    final rows = await db.query(
+        'UPDATE shopping_items SET ${sets.join(', ')} WHERE id=@id RETURNING *',
+        params);
+    return jsonOk(shoppingItemJson(rows.first));
+  }
+
+  /// Checks an item off and restocks the linked grocery item in one tx.
+  Future<Response> restockItem(
+      Request req, AuthUser user, String listId, String itemId) async {
+    final b = await readJsonBody(req);
+    final hid = await resolveHousehold(auth, user, b['household_id']?.toString());
+    await _listRow(listId, hid);
+    final cur = await db.queryOne(
+        'SELECT * FROM shopping_items WHERE id=@id AND list_id=@l',
+        {'id': itemId, 'l': listId});
+    if (cur == null) throw ApiException.notFound('shopping item not found');
+    final giId = cur['grocery_item_id']?.toString();
+    if (giId == null) {
+      throw ApiException.unprocessable('shopping item is not linked to a grocery item; use PATCH checked');
+    }
+    final qty = (b['quantity'] as num?)?.toDouble() ??
+        asDouble(cur['quantity_needed']) ??
+        1;
+    if (qty <= 0) throw ApiException.unprocessable('quantity must be > 0');
+    late Map<String, Object?> movement;
+    await db.transaction<void>((tx) async {
+      movement = await applyAdjust(tx, giId, qty, 'purchase', user.id,
+          note: 'restocked from shopping list', shoppingItemId: itemId);
+      await tx.execute('''
+        UPDATE shopping_items SET checked=true, checked_by=@by, checked_at=now()
+        WHERE id=@id
+      ''', {'by': user.id, 'id': itemId});
+    });
+    return jsonOk({'movement': movementJson(movement), 'restocked': true});
+  }
+
+  Future<Response> fromLowStock(Request req, AuthUser user) async {
+    final b = req.contentLength == 0
+        ? <String, Object?>{}
+        : await readJsonBody(req);
+    final hid = await resolveHousehold(auth, user, b['household_id']?.toString());
+    // Idempotent per day: an open 'Shopping' list created today blocks a dup.
+    final today = await _today(hid);
+    final existing = await db.queryOne('''
+      SELECT id FROM shopping_lists
+      WHERE household_id=@h AND name='Shopping' AND status='open'
+        AND created_at::date = @today
+      ORDER BY created_at DESC LIMIT 1
+    ''', {'h': hid, 'today': today});
+    if (existing != null) {
+      throw ApiException.conflict('open Shopping list already generated today');
+    }
+    final low = await db.query('''
+      SELECT * FROM grocery_items
+      WHERE household_id=@h AND archived_at IS NULL
+        AND low_stock_threshold IS NOT NULL AND quantity < low_stock_threshold
+      ORDER BY name
+    ''', {'h': hid});
+    late String listId;
+    final created = <Object?>[];
+    await db.transaction<void>((tx) async {
+      final lr = await tx.queryOne('''
+        INSERT INTO shopping_lists(household_id, name) VALUES (@h,'Shopping') RETURNING *
+      ''', {'h': hid});
+      listId = lr!['id'].toString();
+      for (final it in low) {
+        final needed = (asDouble(it['low_stock_threshold']) ?? 0) -
+            (asDouble(it['quantity']) ?? 0);
+        final ins = await tx.queryOne('''
+          INSERT INTO shopping_items(list_id, grocery_item_id, name, quantity_needed, unit, added_by)
+          VALUES (@l,@g,@n,@q,@u,@by) RETURNING *
+        ''', {
+          'l': listId, 'g': it['id'].toString(), 'n': it['name'],
+          'q': needed > 0 ? needed : null, 'u': it['unit'], 'by': user.id,
+        });
+        created.add(shoppingItemJson(ins!));
+      }
+    });
+    return jsonOk(
+        {'id': listId, 'name': 'Shopping', 'status': 'open', 'items': created},
+        status: 201);
+  }
+
+  Future<Response> completeList(
+      Request req, AuthUser user, String listId) async {
+    final hid = await resolveHousehold(
+        auth, user, req.url.queryParameters['household_id']);
+    await _listRow(listId, hid);
+    await db.query(
+        "UPDATE shopping_lists SET status='done' WHERE id=@id", {'id': listId});
+    return jsonOk({'id': listId, 'status': 'done'});
+  }
+
+  Future<Response> exportCsv(Request req, AuthUser user) async {
+    final hid = await resolveHousehold(
+        auth, user, req.url.queryParameters['household_id']);
+    final rows = await db.query('''
+      SELECT name, location, unit, quantity, low_stock_threshold, expiry_date
+      FROM grocery_items WHERE household_id=@h AND archived_at IS NULL
+      ORDER BY location, name
+    ''', {'h': hid});
+    String esc(Object? v) {
+      final s = '${v ?? ''}';
+      return s.contains(',') || s.contains('"')
+          ? '"${s.replaceAll('"', '""')}"'
+          : s;
+    }
+
+    final buf = StringBuffer(
+        'name,location,unit,quantity,low_stock_threshold,expiry_date\n');
+    for (final r in rows) {
+      buf.writeln([
+        esc(r['name']), esc(r['location']), esc(r['unit']),
+        asDouble(r['quantity']) ?? '', asDouble(r['low_stock_threshold']) ?? '',
+        isoDate(asDate(r['expiry_date'])),
+      ].join(','));
+    }
+    return Response(200, headers: {
+      'content-type': 'text/csv; charset=utf-8',
+      'content-disposition': 'attachment; filename="grocery.csv"',
+    }, body: buf.toString());
+  }
+}
