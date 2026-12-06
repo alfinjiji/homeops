@@ -7,7 +7,9 @@ import '../lib/src/app.dart';
 import '../lib/src/auth_service.dart';
 import '../lib/src/config.dart';
 import '../lib/src/db.dart';
+import '../lib/src/docker_client.dart';
 import '../lib/src/postgres_db.dart';
+import '../lib/src/server_poller.dart';
 import '../lib/src/telegram.dart';
 import '../lib/src/workers.dart';
 
@@ -44,6 +46,23 @@ Future<void> main(List<String> args) async {
 
   unawaited(tick());
   Timer.periodic(const Duration(minutes: 1), (_) => unawaited(tick()));
+
+  // Phase 2: Docker snapshot poller (30s) via docker-socket-proxy.
+  // Disabled when DOCKER_API_URL is empty or 'none' (e.g. in tests).
+  if (config.dockerApiUrl.isNotEmpty && config.dockerApiUrl != 'none') {
+    final poller = ServerPoller(
+        db, HttpDockerClient(Uri.parse(config.dockerApiUrl)), config);
+    Future<void> poll() async {
+      try {
+        await poller.pollOnce();
+      } catch (e, st) {
+        stderr.writeln('docker poll failed: $e\n$st');
+      }
+    }
+
+    unawaited(poll());
+    Timer.periodic(const Duration(seconds: 30), (_) => unawaited(poll()));
+  }
 
   final app = HomeOpsApp(config, db);
   final server = await shelf_io.serve(app.call, config.bindAddress, config.port);

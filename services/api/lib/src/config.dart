@@ -11,9 +11,11 @@ class Config {
   final String defaultTimezone;
   final String defaultCurrency;
   final String migrationsDir;
-  // Phase 2 (server/docker): filled in by the Phase 2 branch.
+  // Phase 2 (server/docker)
   final String dockerApiUrl;
   final String dockerAllowList; // comma-separated compose projects/services
+  final String dockerHostName;
+  final int dockerDiskAlertBytes; // 0 = disabled
   // Phase 3 (email/receipts): filled in by the Phase 3 branch.
   final String? smtpHost;
   final int smtpPort;
@@ -36,6 +38,8 @@ class Config {
     this.migrationsDir = 'migrations',
     this.dockerApiUrl = 'http://docker-proxy:2375',
     this.dockerAllowList = '',
+    this.dockerHostName = 'home-server',
+    this.dockerDiskAlertBytes = 0,
     this.smtpHost,
     this.smtpPort = 587,
     this.smtpUser,
@@ -67,6 +71,9 @@ class Config {
       migrationsDir: env['MIGRATIONS_DIR'] ?? 'migrations',
       dockerApiUrl: env['DOCKER_API_URL'] ?? 'http://docker-proxy:2375',
       dockerAllowList: env['DOCKER_ALLOW_LIST'] ?? '',
+      dockerHostName: env['DOCKER_HOST_NAME'] ?? 'home-server',
+      dockerDiskAlertBytes:
+          int.tryParse(env['DOCKER_DISK_ALERT_BYTES'] ?? '') ?? 0,
       smtpHost: env['SMTP_HOST'],
       smtpPort: int.tryParse(env['SMTP_PORT'] ?? '') ?? 587,
       smtpUser: env['SMTP_USER'],
