@@ -1,0 +1,93 @@
+# HomeOps self-hosted stack. Copy infra/.env.example to .env (next to this
+# file: infra/.env) and fill real secrets. NEVER port-forward 8080 to the
+# public internet — reach this stack over LAN or your VPN (Tailscale/WireGuard).
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-homeops}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in infra/.env}
+      POSTGRES_DB: ${POSTGRES_DB:-homeops}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-homeops} -d ${POSTGRES_DB:-homeops}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks: [homeops]
+
+  api:
+    build:
+      context: ..
+      dockerfile: services/api/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-homeops}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-homeops}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in infra/.env (min 16 chars)}
+      PORT: "8080"
+      BIND_ADDRESS: "0.0.0.0"
+      MIGRATIONS_DIR: /app/services/api/migrations
+      HOMEOPS_TIMEZONE: ${HOMEOPS_TIMEZONE:-UTC}
+      HOMEOPS_CURRENCY: ${HOMEOPS_CURRENCY:-INR}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      BOOTSTRAP_ADMIN_NAME: ${BOOTSTRAP_ADMIN_NAME:-Admin}
+      RECEIPTS_DIR: /data/receipts
+    volumes:
+      - receipts:/data/receipts
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+    networks: [homeops]
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      # Bind to your Tailscale IP here when available, e.g. HOST_BIND=100.x.y.z
+      HOST_BIND: ${HOST_BIND:-0.0.0.0}
+    ports:
+      - "${HOST_BIND:-0.0.0.0}:${HTTP_PORT:-8080}:8080"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+    networks: [homeops]
+
+  # One-shot backup tool: `docker compose --profile backup run --rm backup`
+  # (see docs/runbooks/backup-restore.md). Mount an off-host directory to
+  # BACKUPS_HOST_DIR in .env to keep dumps off this machine entirely.
+  backup:
+    image: postgres:16-alpine
+    profiles: ["backup"]
+    environment:
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER:-homeops}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB:-homeops}
+      AGE_PUBLIC_KEY: ${AGE_PUBLIC_KEY:-}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+    volumes:
+      - ./backup:/scripts:ro
+      - backups:/backups
+      - ${BACKUPS_HOST_DIR:-./backups-local}:/backups-host
+    entrypoint: ["sh", "/scripts/backup.sh"]
+    networks: [homeops]
+
+volumes:
+  pgdata:
+  receipts:
+  caddy_data:
+  caddy_config:
+  backups:
+
+networks:
+  homeops:
+    driver: bridge

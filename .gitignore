@@ -1,0 +1,20 @@
+# secrets / local env
+.env
+infra/.env
+*.keystore
+key.properties
+# Dart / Flutter
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+packages/*/pubspec.lock
+services/api/pubspec.lock
+apps/homeops/build/
+apps/homeops/.flutter-plugins-dependencies
+# backend build artefacts
+services/api/.dart_tool/
+infra/backups-local/
+apps/homeops/.dart_tool/
+# OS
+.DS_Store

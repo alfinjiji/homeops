@@ -1,0 +1,11 @@
+# HomeOps reverse proxy. LAN/VPN only — do not expose this port publicly.
+# Plain HTTP inside the VPN/LAN; terminate TLS here if you bind a MagicDNS
+# name, e.g. with Tailscale certs:
+#
+#   homeops.<tailnet>.ts.net {
+#       tls /etc/caddy/certs/homeops.<tailnet>.ts.net.crt /etc/caddy/certs/homeops.<tailnet>.ts.net.key
+#       reverse_proxy api:8080
+#   }
+:8080 {
+	reverse_proxy api:8080
+}
