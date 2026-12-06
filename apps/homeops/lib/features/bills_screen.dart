@@ -6,6 +6,7 @@ import '../src/format.dart';
 import '../src/models.dart';
 import '../src/theme.dart';
 import '../src/widgets.dart';
+import 'receipts_section.dart';
 
 class BillsScreen extends StatefulWidget {
   final ApiClient api;
@@ -335,6 +336,13 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
         final today = DateTime.now();
         final next = bill.nextOccurrence;
         final lp = bill.lastPaid;
+        Occurrence? latestPaid;
+        for (final o in bill.history) {
+          if (o.paidCents != null) {
+            latestPaid = o;
+            break;
+          }
+        }
         return ListView(
           padding: const EdgeInsets.all(16),
           children: [
@@ -438,6 +446,13 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
               FilledButton(
                 onPressed: () => _markPaid(bill, next),
                 child: const Text('Mark as paid'),
+              ),
+            _SpendingTrend(api: widget.api, billId: bill.id, currency: bill.currency),
+            if (latestPaid != null)
+              ReceiptsSection(
+                api: widget.api,
+                billId: bill.id,
+                occurrenceId: latestPaid.id,
               ),
             const SectionLabel('Payment history'),
             if (bill.history.isEmpty)
@@ -592,6 +607,7 @@ class _MarkPaidSheetState extends State<_MarkPaidSheet> {
                         'payment_method': _method,
                         if (_ref.text.trim().isNotEmpty) 'reference': _ref.text.trim(),
                       });
+                      // (pop handled above)
                     },
                     child: const Text('Confirm payment'),
                   ),
@@ -602,5 +618,105 @@ class _MarkPaidSheetState extends State<_MarkPaidSheet> {
         ),
       ),
     );
+  }
+}
+
+/// Last-12-months spend bars for one bill (task 3.3). Hides itself when
+/// there is no data or the request fails (offline detail still works).
+class _SpendingTrend extends StatefulWidget {
+  final ApiClient api;
+  final String billId;
+  final String currency;
+  const _SpendingTrend({required this.api, required this.billId, required this.currency});
+
+  @override
+  State<_SpendingTrend> createState() => _SpendingTrendState();
+}
+
+class _SpendingTrendState extends State<_SpendingTrend> {
+  late Future<List<TrendPoint>> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = widget.api.getBillTrends(billId: widget.billId, months: 12);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<TrendPoint>>(
+      future: _future,
+      builder: (context, snap) {
+        final points = snap.data;
+        if (points == null || points.every((p) => p.totalCents == 0)) {
+          return const SizedBox.shrink();
+        }
+        final maxCents = points.map((p) => p.totalCents).reduce((a, b) => a > b ? a : b);
+        final total = points.fold<int>(0, (a, p) => a + p.totalCents);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SectionLabel('Spending trend'),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text('Last 12 months: ${formatMoney(total, widget.currency)}',
+                        style: const TextStyle(fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      height: 110,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          for (final p in points)
+                            Expanded(
+                              child: Semantics(
+                                label:
+                                    '${p.month}: ${formatMoney(p.totalCents, widget.currency)}',
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  children: [
+                                    Container(
+                                      height: maxCents == 0
+                                          ? 4
+                                          : 4 + (76 * (p.totalCents / maxCents)),
+                                      margin: const EdgeInsets.symmetric(horizontal: 3),
+                                      decoration: BoxDecoration(
+                                        color: kLink,
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      _monthLabel(p.month),
+                                      style: const TextStyle(fontSize: 9, color: kText3),
+                                      maxLines: 1,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  String _monthLabel(String yyyyMm) {
+    final parts = yyyyMm.split('-');
+    if (parts.length != 2) return yyyyMm;
+    final m = int.tryParse(parts[1]) ?? 1;
+    const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return (m >= 1 && m <= 12) ? names[m - 1] : yyyyMm;
   }
 }

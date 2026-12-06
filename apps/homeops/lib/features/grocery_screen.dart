@@ -6,6 +6,7 @@ import '../src/format.dart';
 import '../src/models.dart';
 import '../src/theme.dart';
 import '../src/widgets.dart';
+import 'barcode_screen.dart';
 
 class GroceryScreen extends StatefulWidget {
   final ApiClient api;
@@ -38,8 +39,19 @@ class _GroceryScreenState extends State<GroceryScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Grocery stock',
-                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text('Grocery stock',
+                          style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.qr_code_scanner),
+                      tooltip: 'Scan barcode',
+                      onPressed: _scanFlow,
+                    ),
+                  ],
+                ),
                 const SizedBox(height: 2),
                 const Text('Tap + to consume or restock. Low and expiring items are flagged.',
                     style: TextStyle(color: kText3, fontSize: 13)),
@@ -142,29 +154,25 @@ class _GroceryScreenState extends State<GroceryScreen> {
   }
 
   Widget _tile(GroceryItem item) {
-    final expiryPill = switch (item.expiryStatus) {
-      'expired' => StatusPill(label: 'Expired ${formatShortDate(item.expiryDate)}', color: kDanger),
+    final expiryLabel = switch (item.expiryStatus) {
+      'expired' => 'Expired ${formatShortDate(item.expiryDate)}',
       'expiring_soon' =>
-        StatusPill(label: 'Expires ${item.daysToExpiry == 1 ? 'tomorrow' : 'in ${item.daysToExpiry}d'}', color: kWarn),
-      _ => const SizedBox.shrink(),
+        'Expires ${item.daysToExpiry == 1 ? 'tomorrow' : 'in ${item.daysToExpiry} days'}',
+      _ => item.expiryDate != null ? 'exp ${formatShortDate(item.expiryDate)}' : null,
     };
     return ListTile(
       title: Text(item.name),
       subtitle: Text([
         item.location,
         if (item.lowStockThreshold != null) 'min ${formatQty(item.lowStockThreshold!)} ${item.unit}',
-        if (item.expiryDate != null && item.expiryStatus == 'ok')
-          'exp ${formatShortDate(item.expiryDate)}',
+        if (item.isLowStock) 'Low stock',
+        if (expiryLabel != null) expiryLabel,
       ].join(' · ')),
+      // Keep the trailing row narrow (qty + button only) so the tile fits
+      // phone widths — status text lives in the subtitle above.
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (item.isLowStock) const StatusPill(label: 'Low', color: kDanger),
-          if (item.expiryStatus == 'expired' || item.expiryStatus == 'expiring_soon') ...[
-            const SizedBox(width: 6),
-            expiryPill,
-          ],
-          const SizedBox(width: 8),
           Text(item.qtyLabel, style: const TextStyle(fontWeight: FontWeight.w600)),
           IconButton(
             icon: const Icon(Icons.add_circle_outline),
@@ -188,7 +196,11 @@ class _GroceryScreenState extends State<GroceryScreen> {
     final kind = result['kind'] as String;
     try {
       final res = await widget.api.adjustStock(item.id, delta, kind,
-          note: result['note'] as String?);
+          note: result['note'] as String?,
+          batchId: result['batch_id'] as String?,
+          expiryDate: result['expiry_date'] is DateTime
+              ? result['expiry_date'] as DateTime
+              : null);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(res.queued
@@ -225,6 +237,21 @@ class _GroceryScreenState extends State<GroceryScreen> {
             const SizedBox(height: 4),
             Text('${item.qtyLabel} · ${item.location}'
                 '${item.expiryDate != null ? ' · expires ${formatDate(item.expiryDate)}' : ''}'),
+            if (item.batches.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              const Text('Batches (earliest expiry first)',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 6),
+              for (final b in item.batches)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Text(
+                    '${formatQty(b.quantity)} ${item.unit}'
+                    '${b.expiryDate != null ? ' · expires ${formatDate(b.expiryDate)}' : ' · no expiry'}',
+                    style: const TextStyle(color: kText2),
+                  ),
+                ),
+            ],
             const SizedBox(height: 16),
             const Text('Recent movements', style: TextStyle(fontWeight: FontWeight.w600)),
             const SizedBox(height: 8),
@@ -271,10 +298,19 @@ class _GroceryScreenState extends State<GroceryScreen> {
     );
   }
 
-  Future<void> _addItemDialog() async {
+  Future<void> _scanFlow() async {
+    final code = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => const BarcodeScanScreen()),
+    );
+    if (code == null || !mounted) return;
+    await _addItemDialog(initialName: code);
+  }
+
+  Future<void> _addItemDialog({String? initialName}) async {
+    if (!mounted) return;
     final form = await showDialog<Map<String, Object?>>(
       context: context,
-      builder: (_) => const _GroceryFormDialog(),
+      builder: (_) => _GroceryFormDialog(initialName: initialName),
     );
     if (form == null || !mounted) return;
     try {
@@ -300,6 +336,8 @@ class _AdjustSheet extends StatefulWidget {
 class _AdjustSheetState extends State<_AdjustSheet> {
   String _kind = 'consume';
   double _qty = 1;
+  String? _batchId;
+  DateTime? _expiryDate;
   final _note = TextEditingController();
 
   @override
@@ -339,6 +377,46 @@ class _AdjustSheetState extends State<_AdjustSheet> {
             ],
             selected: {_kind},
             onSelectionChanged: (s) => setState(() => _kind = s.first),
+          ),
+          if (widget.item.batches.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String?>(
+              initialValue: _batchId,
+              decoration: InputDecoration(
+                labelText: _kind == 'restock' || _kind == 'adjust'
+                    ? 'Add to batch (auto = freshest)'
+                    : 'Take from batch (auto = earliest expiry)',
+              ),
+              items: [
+                const DropdownMenuItem<String?>(
+                    value: null, child: Text('Auto')),
+                for (final b in widget.item.batches)
+                  DropdownMenuItem<String?>(
+                    value: b.id,
+                    child: Text(
+                        '${formatQty(b.quantity)} ${widget.item.unit} · ${b.expiryDate == null ? 'no expiry' : 'exp ${formatShortDate(b.expiryDate)}'}'),
+                  ),
+              ],
+              onChanged: (v) => setState(() => _batchId = v),
+            ),
+          ],
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Expiry for this stock (optional)'),
+            subtitle: Text(_expiryDate == null
+                ? 'Not set'
+                : formatDate(_expiryDate)),
+            trailing: const Icon(Icons.calendar_today_outlined),
+            onTap: () async {
+              final picked = await showDatePicker(
+                context: context,
+                initialDate: _expiryDate ??
+                    DateTime.now().add(const Duration(days: 7)),
+                firstDate: DateTime.now().subtract(const Duration(days: 365)),
+                lastDate: DateTime.now().add(const Duration(days: 3650)),
+              );
+              if (picked != null) setState(() => _expiryDate = picked);
+            },
           ),
           const SizedBox(height: 16),
           Row(
@@ -401,6 +479,8 @@ class _AdjustSheetState extends State<_AdjustSheet> {
                       'delta': delta,
                       'kind': _kind,
                       if (_note.text.trim().isNotEmpty) 'note': _note.text.trim(),
+                      if (_batchId != null) 'batch_id': _batchId,
+                      if (_expiryDate != null) 'expiry_date': _expiryDate,
                     });
                   },
                   child: const Text('Save change'),
@@ -418,7 +498,8 @@ class _AdjustSheetState extends State<_AdjustSheet> {
 }
 
 class _GroceryFormDialog extends StatefulWidget {
-  const _GroceryFormDialog();
+  final String? initialName;
+  const _GroceryFormDialog({this.initialName});
   @override
   State<_GroceryFormDialog> createState() => _GroceryFormDialogState();
 }
@@ -443,7 +524,11 @@ class _GroceryFormDialogState extends State<_GroceryFormDialog> {
             mainAxisSize: MainAxisSize.min,
             children: [
               TextFormField(
-                decoration: const InputDecoration(labelText: 'Name'),
+                initialValue: widget.initialName,
+                decoration: InputDecoration(
+                    labelText: widget.initialName == null
+                        ? 'Name'
+                        : 'Name (prefilled from barcode)'),
                 validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
                 onSaved: (v) => _name = v!.trim(),
               ),

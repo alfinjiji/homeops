@@ -140,6 +140,64 @@ class Bill {
   }
 }
 
+class GroceryBatch {
+  final String id;
+  final double quantity;
+  final DateTime? expiryDate;
+  final DateTime? purchasedAt;
+
+  const GroceryBatch({
+    required this.id,
+    required this.quantity,
+    this.expiryDate,
+    this.purchasedAt,
+  });
+
+  factory GroceryBatch.fromJson(Map<String, dynamic> j) => GroceryBatch(
+        id: j['id'].toString(),
+        quantity: _d(j['quantity']),
+        expiryDate: parseDateOnly(j['expiry_date']),
+        purchasedAt: parseDateTime(j['purchased_at']),
+      );
+}
+
+class TrendPoint {
+  final String month; // yyyy-MM
+  final int totalCents;
+  final int count;
+  const TrendPoint({required this.month, required this.totalCents, required this.count});
+
+  factory TrendPoint.fromJson(Map<String, dynamic> j) => TrendPoint(
+        month: j['month'].toString(),
+        totalCents: _i(j['total_cents']) ?? 0,
+        count: _i(j['count']) ?? 0,
+      );
+}
+
+class ReceiptFile {
+  final String id;
+  final String filename;
+  final String contentType;
+  final int sizeBytes;
+  final DateTime? createdAt;
+
+  const ReceiptFile({
+    required this.id,
+    required this.filename,
+    required this.contentType,
+    required this.sizeBytes,
+    this.createdAt,
+  });
+
+  factory ReceiptFile.fromJson(Map<String, dynamic> j) => ReceiptFile(
+        id: j['id'].toString(),
+        filename: j['filename'].toString(),
+        contentType: j['content_type'].toString(),
+        sizeBytes: _i(j['size_bytes']) ?? 0,
+        createdAt: parseDateTime(j['created_at']),
+      );
+}
+
 class GroceryItem {
   final String id;
   final String name;
@@ -151,6 +209,7 @@ class GroceryItem {
   final DateTime? expiryDate;
   final String expiryStatus;
   final int? daysToExpiry;
+  final List<GroceryBatch> batches;
 
   const GroceryItem({
     required this.id,
@@ -163,6 +222,7 @@ class GroceryItem {
     this.expiryDate,
     required this.expiryStatus,
     this.daysToExpiry,
+    this.batches = const [],
   });
 
   String get qtyLabel => '${formatQty(quantity)} $unit';
@@ -178,6 +238,9 @@ class GroceryItem {
         expiryDate: parseDateOnly(j['expiry_date']),
         expiryStatus: j['expiry_status'].toString(),
         daysToExpiry: _i(j['days_to_expiry']),
+        batches: (j['batches'] as List? ?? const [])
+            .map((e) => GroceryBatch.fromJson((e as Map).cast<String, dynamic>()))
+            .toList(),
       );
 }
 
