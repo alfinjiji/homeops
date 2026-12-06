@@ -46,4 +46,4 @@ flutter run -d linux   # desktop dev; point it at your server in Settings
 
 ## Status
 
-Phase 1 (bills/grocery/reminders/notes) implemented; Phase 2 (Docker server panel) and Phase 3 (batches, barcode, trends/receipts, email, releases) tracked as GitHub issues on the HomeOps project board.
+All three phases are implemented: Phase 1 bills/grocery/reminders/notes, Phase 2 Docker server panel (socket-proxy), and Phase 3 grocery batches, barcode scan, bill trends/receipts, email reminders and release packaging. See the GitHub issues on the HomeOps project board for per-task acceptance history.
