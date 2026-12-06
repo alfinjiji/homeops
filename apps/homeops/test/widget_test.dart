@@ -1,0 +1,122 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:homeops/app.dart';
+import 'package:homeops/src/api_client.dart';
+import 'package:homeops/src/local_notifications.dart';
+import 'package:homeops/src/models.dart';
+
+class FakeApiClient extends ApiClient {
+  final bool empty;
+  FakeApiClient({this.empty = false})
+      : super(baseUrl: 'http://test', tokenStore: MemoryTokenStore());
+
+  @override
+  Future<Dashboard> getDashboard() async {
+    if (empty) {
+      return const Dashboard(
+          counts: {}, upcomingBills: [], recentPayments: []);
+    }
+    return Dashboard(counts: const {
+      'overdue_bills': 1,
+      'due_this_week': 1,
+      'expiring_soon': 1,
+      'expired_items': 0,
+      'low_stock_items': 2,
+      'open_reminders': 3,
+    }, upcomingBills: [
+      Occurrence(
+        id: 'occ1',
+        billId: 'bill1',
+        dueDate: DateTime.now().subtract(const Duration(days: 2)),
+        expectedCents: 124000,
+        status: 'upcoming',
+        displayStatus: 'overdue',
+        billName: 'Electricity',
+        currency: 'INR',
+      ),
+    ], recentPayments: const []);
+  }
+
+  @override
+  Future<List<Bill>> getBills() async => empty
+      ? const []
+      : [
+          Bill(
+            id: 'bill1',
+            name: 'Electricity',
+            provider: 'Power Utility',
+            intervalMonths: 1,
+            anchorDay: 14,
+            expectedCents: 124000,
+            currency: 'INR',
+            lastPaid: LastPaid(
+              paidAt: DateTime(2026, 11, 12),
+              amountCents: 124000,
+              currency: 'INR',
+              paymentMethod: 'UPI',
+            ),
+            nextOccurrence: Occurrence(
+              id: 'occ1',
+              billId: 'bill1',
+              dueDate: DateTime.now().subtract(const Duration(days: 2)),
+              expectedCents: 124000,
+              status: 'upcoming',
+              displayStatus: 'overdue',
+            ),
+          ),
+        ];
+
+  @override
+  Future<List<Reminder>> getReminders() async => const [];
+
+  @override
+  Future<List<Note>> getNotes({String search = ''}) async => const [];
+}
+
+Widget _shell(FakeApiClient api) {
+  return MaterialApp(
+    home: AppShell(
+      api: api,
+      notifications: LocalNotifications(),
+      onLogout: () {},
+      onBaseUrlChanged: (_) {},
+    ),
+  );
+}
+
+void _phoneSurface(WidgetTester tester) {
+  tester.view.physicalSize = const Size(390, 844);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(() {
+    tester.view.resetPhysicalSize();
+    tester.view.resetDevicePixelRatio();
+  });
+}
+
+void main() {
+  testWidgets('dashboard shows overdue electricity and counts', (tester) async {
+    _phoneSurface(tester);
+    await tester.pumpWidget(_shell(FakeApiClient()));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Electricity'), findsWidgets);
+    expect(find.text('Overdue'), findsOneWidget);
+    expect(find.text('Low stock'), findsWidgets);
+  });
+
+  testWidgets('tapping Bills shows last-paid information', (tester) async {
+    _phoneSurface(tester);
+    await tester.pumpWidget(_shell(FakeApiClient()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Bills').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Electricity'), findsWidgets);
+    expect(find.textContaining('last paid'), findsWidgets);
+  });
+
+  testWidgets('empty dashboard shows the all-caught-up state', (tester) async {
+    _phoneSurface(tester);
+    await tester.pumpWidget(_shell(FakeApiClient(empty: true)));
+    await tester.pumpAndSettle();
+    expect(find.text('Nothing needs attention'), findsOneWidget);
+  });
+}
