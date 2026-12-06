@@ -34,6 +34,11 @@ services:
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
       BOOTSTRAP_ADMIN_NAME: ${BOOTSTRAP_ADMIN_NAME:-Admin}
       RECEIPTS_DIR: /data/receipts
+      # Phase 2 server panel: talk only to the socket-proxy, never the socket.
+      DOCKER_API_URL: http://docker-proxy:2375
+      DOCKER_ALLOW_LIST: ${DOCKER_ALLOW_LIST:-}
+      DOCKER_HOST_NAME: ${DOCKER_HOST_NAME:-home-server}
+      DOCKER_DISK_ALERT_BYTES: ${DOCKER_DISK_ALERT_BYTES:-0}
     volumes:
       - receipts:/data/receipts
     depends_on:
@@ -59,6 +64,25 @@ services:
       - caddy_config:/config
     depends_on:
       - api
+    networks: [homeops]
+
+  # Phase 2: restricted Docker API proxy. The API container can only reach
+  # Docker through this service (HAProxy ACLs by endpoint); it never mounts
+  # docker.sock itself. No ports are published. ALLOW_RESTARTS also permits
+  # kill at the proxy level (upstream ACL granularity) — HomeOps never calls it.
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:0.3.0
+    environment:
+      CONTAINERS: "1"
+      SYSTEM: "1"
+      VERSION: "1"
+      PING: "1"
+      POST: "1"
+      ALLOW_START: "1"
+      ALLOW_STOP: "1"
+      ALLOW_RESTARTS: "1"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
     networks: [homeops]
 
   # One-shot backup tool: `docker compose --profile backup run --rm backup`
