@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:homeops_shared/homeops_shared.dart';
 import 'package:shelf/shelf.dart';
 
@@ -7,6 +10,7 @@ import 'config.dart';
 import 'db.dart';
 import 'errors.dart';
 import 'helpers.dart';
+import 'security.dart';
 
 class BillsHandler {
   final Db db;
@@ -350,6 +354,208 @@ class BillsHandler {
               })
           .toList()
     });
+  }
+
+  // ---- trends (3.3) ----
+
+  Future<Response> trends(Request req, AuthUser user) async {
+    final hid = await resolveHousehold(
+        auth, user, req.url.queryParameters['household_id']);
+    final today = await _today(hid);
+    final monthsWanted =
+        (int.tryParse(req.url.queryParameters['months'] ?? '') ?? 12)
+            .clamp(1, 24);
+    final billId = req.url.queryParameters['bill_id'];
+    if (billId != null) await _bill(billId, hid);
+    final rows = billId == null
+        ? await db.query('''
+            SELECT to_char(date_trunc('month', o.paid_at), 'YYYY-MM') AS month,
+                   o.paid_amount_cents AS amount_cents
+            FROM bill_occurrences o JOIN bills b ON b.id = o.bill_id
+            WHERE b.household_id=@h AND b.archived_at IS NULL AND o.paid_at IS NOT NULL
+          ''', {'h': hid})
+        : await db.query('''
+            SELECT to_char(date_trunc('month', o.paid_at), 'YYYY-MM') AS month,
+                   o.paid_amount_cents AS amount_cents
+            FROM bill_occurrences o JOIN bills b ON b.id = o.bill_id
+            WHERE b.household_id=@h AND b.id=@bid AND o.paid_at IS NOT NULL
+          ''', {'h': hid, 'bid': billId});
+    final totals = <String, int>{};
+    final counts = <String, int>{};
+    for (final r in rows) {
+      final month = r['month'].toString();
+      totals[month] = (totals[month] ?? 0) + (asInt(r['amount_cents']) ?? 0);
+      counts[month] = (counts[month] ?? 0) + 1;
+    }
+    final months = <Object?>[];
+    var y = today.year, m = today.month;
+    final keys = <String>[];
+    for (var i = 0; i < monthsWanted; i++) {
+      keys.add('${y.toString().padLeft(4, '0')}-${m.toString().padLeft(2, '0')}');
+      m--;
+      if (m == 0) {
+        m = 12;
+        y--;
+      }
+    }
+    for (final k in keys.reversed) {
+      months.add({
+        'month': k,
+        'total_cents': totals[k] ?? 0,
+        'count': counts[k] ?? 0,
+      });
+    }
+    return jsonOk({'months': months, if (billId != null) 'bill_id': billId});
+  }
+
+  // ---- receipts (3.3) ----
+
+  Future<Map<String, Object?>> _occurrenceOf(
+      String billId, String occId, String hid) async {
+    await _bill(billId, hid);
+    final occ = await db.queryOne(
+        'SELECT * FROM bill_occurrences WHERE id=@id AND bill_id=@b',
+        {'id': occId, 'b': billId});
+    if (occ == null) throw ApiException.notFound('occurrence not found');
+    return occ;
+  }
+
+  Map<String, Object?> receiptJson(Map<String, Object?> r) => {
+        'id': r['id'].toString(),
+        'bill_occurrence_id': r['bill_occurrence_id'].toString(),
+        'filename': r['filename'],
+        'content_type': r['content_type'],
+        'size_bytes': asInt(r['size_bytes']),
+        'uploaded_by': r['uploaded_by'].toString(),
+        'created_at': asDateTime(r['created_at'])?.toIso8601String(),
+        'download_url': '/receipts/${r['id']}/content',
+      };
+
+  bool _magicOk(String contentType, List<int> b) {
+    bool starts(List<int> sig, [int offset = 0]) {
+      if (b.length < offset + sig.length) return false;
+      for (var i = 0; i < sig.length; i++) {
+        if (b[offset + i] != sig[i]) return false;
+      }
+      return true;
+    }
+
+    return switch (contentType) {
+      'image/png' => starts([137, 80, 78, 71]),
+      'image/jpeg' => starts([255, 216, 255]),
+      'application/pdf' => starts([37, 80, 68, 70]),
+      'image/webp' => starts([82, 73, 70, 70]) && starts([87, 69, 66, 80], 8),
+      _ => false,
+    };
+  }
+
+  Future<Response> uploadReceipt(
+      Request req, AuthUser user, String billId, String occId) async {
+    final b = await readJsonBody(req);
+    final hid = await resolveHousehold(auth, user, b['household_id']?.toString());
+    await _occurrenceOf(billId, occId, hid);
+    final filenameRaw = reqString(b, 'filename');
+    final contentType = reqString(b, 'content_type').toLowerCase();
+    const allowed = {'image/png', 'image/jpeg', 'image/webp', 'application/pdf'};
+    if (!allowed.contains(contentType)) {
+      throw ApiException.unprocessable('unsupported content_type', {
+        'content_type': 'must be png/jpeg/webp/pdf'
+      });
+    }
+    final b64 = reqString(b, 'content_base64');
+    List<int> bytes;
+    try {
+      bytes = base64Decode(b64);
+    } catch (_) {
+      throw ApiException.unprocessable('content_base64 is not valid base64');
+    }
+    if (bytes.isEmpty) throw ApiException.unprocessable('empty file');
+    if (bytes.length > 2000000) {
+      throw ApiException.unprocessable('file too large (max 2 MB)', {
+        'size_bytes': '${bytes.length}'
+      });
+    }
+    if (!_magicOk(contentType, bytes)) {
+      throw ApiException.unprocessable('file content does not match content_type');
+    }
+    final baseName = filenameRaw.split(RegExp(r'[/\\]')).last;
+    final safe = baseName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final storedName =
+        '$stamp-${randomToken(6).replaceAll(RegExp(r'[^A-Za-z0-9]'), '')}-${safe.isEmpty || safe == '.' || safe == '..' ? 'receipt' : safe}';
+    final relPath = '$hid/$occId/$storedName';
+    final file = File('${config.receiptsDir}/$relPath');
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(bytes, flush: true);
+    try {
+      final row = await db.queryOne('''
+        INSERT INTO receipt_files(bill_occurrence_id, filename, content_type, size_bytes, storage_path, uploaded_by)
+        VALUES (@occ,@fn,@ct,@sz,@path,@by) RETURNING *
+      ''', {
+        'occ': occId, 'fn': safe, 'ct': contentType, 'sz': bytes.length,
+        'path': relPath, 'by': user.id,
+      });
+      await audit(db, hid, user.id, 'receipt', row!['id'].toString(), 'uploaded', {
+        'occurrence_id': occId,
+        'content_type': contentType,
+        'size_bytes': bytes.length,
+      });
+      return jsonOk(receiptJson(row), status: 201);
+    } catch (e) {
+      try {
+        await file.delete();
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
+  Future<Response> listReceipts(
+      Request req, AuthUser user, String billId, String occId) async {
+    final hid = await resolveHousehold(
+        auth, user, req.url.queryParameters['household_id']);
+    await _occurrenceOf(billId, occId, hid);
+    final rows = await db.query('''
+      SELECT * FROM receipt_files WHERE bill_occurrence_id=@o ORDER BY created_at DESC
+    ''', {'o': occId});
+    return jsonOk({'items': rows.map(receiptJson).toList()});
+  }
+
+  Future<Map<String, Object?>> _receiptForUser(String receiptId, AuthUser user) async {
+    final r = await db.queryOne('''
+      SELECT rf.*, b.household_id AS household_id
+      FROM receipt_files rf
+      JOIN bill_occurrences o ON o.id = rf.bill_occurrence_id
+      JOIN bills b ON b.id = o.bill_id
+      WHERE rf.id=@id
+    ''', {'id': receiptId});
+    if (r == null) throw ApiException.notFound('receipt not found');
+    final role = await auth.memberRole(r['household_id'].toString(), user.id);
+    if (role == null) throw ApiException.notFound('receipt not found');
+    return r;
+  }
+
+  Future<Response> receiptContent(AuthUser user, String receiptId) async {
+    final r = await _receiptForUser(receiptId, user);
+    final file = File('${config.receiptsDir}/${r['storage_path']}');
+    if (!await file.exists()) throw ApiException.notFound('receipt file missing');
+    final bytes = await file.readAsBytes();
+    return Response(200, headers: {
+      'content-type': r['content_type'].toString(),
+      'content-disposition': 'inline; filename="${r['filename']}"',
+    }, body: bytes);
+  }
+
+  Future<Response> deleteReceipt(AuthUser user, String receiptId) async {
+    final r = await _receiptForUser(receiptId, user);
+    final role = await auth.memberRole(r['household_id'].toString(), user.id);
+    if (r['uploaded_by'].toString() != user.id && role != 'admin') {
+      throw ApiException.forbidden('only the uploader or an admin can delete this receipt');
+    }
+    await db.query('DELETE FROM receipt_files WHERE id=@id', {'id': receiptId});
+    try {
+      await File('${config.receiptsDir}/${r['storage_path']}').delete();
+    } catch (_) {}
+    return jsonOk({'id': receiptId, 'deleted': true});
   }
 
   Future<Response> exportCsv(Request req, AuthUser user) async {
