@@ -6,6 +6,7 @@ import 'features/grocery_screen.dart';
 import 'features/login_screen.dart';
 import 'features/notes_screen.dart';
 import 'features/reminders_screen.dart';
+import 'features/server_screen.dart';
 import 'features/settings_screen.dart';
 import 'features/shopping_screen.dart';
 import 'src/api_client.dart';
@@ -125,6 +126,7 @@ class _AppShellState extends State<AppShell> {
     AppScreen.grocery,
     AppScreen.shopping,
     AppScreen.reminders,
+    AppScreen.server,
     AppScreen.notes,
     AppScreen.settings,
   ];
@@ -185,6 +187,8 @@ class _AppShellState extends State<AppShell> {
         return ShoppingScreen(api: widget.api);
       case AppScreen.reminders:
         return RemindersScreen(api: widget.api);
+      case AppScreen.server:
+        return ServerScreen(api: widget.api);
       case AppScreen.notes:
         return NotesScreen(api: widget.api);
       case AppScreen.settings:
@@ -203,6 +207,7 @@ class _AppShellState extends State<AppShell> {
       AppScreen.grocery => Icons.kitchen_outlined,
       AppScreen.shopping => Icons.shopping_cart_outlined,
       AppScreen.reminders => Icons.notifications_outlined,
+      AppScreen.server => Icons.dns_outlined,
       AppScreen.notes => Icons.note_alt_outlined,
       AppScreen.settings => Icons.settings_outlined,
       AppScreen.billDetail => Icons.receipt_long_outlined,
@@ -219,6 +224,7 @@ class _AppShellState extends State<AppShell> {
         AppScreen.grocery => 'Grocery',
         AppScreen.shopping => 'List',
         AppScreen.reminders => 'Alerts',
+        AppScreen.server => 'Server',
         AppScreen.notes => 'Notes',
         AppScreen.settings => 'Settings',
         AppScreen.billDetail => 'Bill',
@@ -262,6 +268,11 @@ class _AppShellState extends State<AppShell> {
         appBar: AppBar(
           title: const Text('HomeOps'),
           actions: [
+            IconButton(
+              icon: const Icon(Icons.dns_outlined),
+              tooltip: 'Server',
+              onPressed: () => _go(AppScreen.server),
+            ),
             IconButton(
               icon: const Icon(Icons.note_alt_outlined),
               tooltip: 'Notes',

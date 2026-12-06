@@ -10,7 +10,9 @@ import 'errors.dart';
 import 'grocery.dart';
 import 'helpers.dart';
 import 'household.dart';
+import 'docker_client.dart';
 import 'notes_reminders.dart';
+import 'server_handler.dart';
 
 const String apiVersion = '0.1.0';
 
@@ -23,13 +25,21 @@ class HomeOpsApp {
   final GroceryHandler grocery;
   final NotesRemindersHandler notesReminders;
   final HouseholdHandler household;
+  final DockerClient docker;
+  final HomeServerHandler server;
 
-  HomeOpsApp(this.config, this.db)
+  HomeOpsApp(this.config, this.db, {DockerClient? dockerClient})
       : auth = AuthService(db, config),
         bills = BillsHandler(db, config, AuthService(db, config)),
         grocery = GroceryHandler(db, AuthService(db, config)),
         notesReminders = NotesRemindersHandler(db, AuthService(db, config)),
-        household = HouseholdHandler(db, AuthService(db, config));
+        household = HouseholdHandler(db, AuthService(db, config)),
+        docker = dockerClient ??
+            HttpDockerClient(Uri.parse(config.dockerApiUrl)),
+        server = HomeServerHandler(
+            db, config, AuthService(db, config),
+            dockerClient ??
+                HttpDockerClient(Uri.parse(config.dockerApiUrl)));
 
   AuthService get _auth => bills.auth;
 
@@ -210,6 +220,17 @@ class HomeOpsApp {
         break;
       case 'dashboard':
         if (seg.length == 1 && m == 'GET') return household.dashboard(req, user);
+        break;
+      case 'server':
+        if (seg.length == 2 && seg[1] == 'hosts' && m == 'GET') {
+          return server.hosts(req, user);
+        }
+        if (seg.length == 2 && seg[1] == 'services' && m == 'GET') {
+          return server.services(req, user);
+        }
+        if (seg.length == 4 && seg[1] == 'services' && m == 'POST') {
+          return server.action(req, user, seg[2], seg[3]);
+        }
         break;
       case 'export':
         if (seg.length == 2 && seg[1] == 'bill-payments.csv' && m == 'GET') {
