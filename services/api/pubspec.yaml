@@ -1,0 +1,19 @@
+name: homeops_api
+description: HomeOps Dart API (Shelf) + PostgreSQL. See docs/plans/homeops.md.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+
+dependencies:
+  shelf: ^1.4.0
+  postgres: ^3.0.0
+  crypto: ^3.0.0
+  http: ^1.2.0
+  args: ^2.4.0
+  homeops_shared:
+    path: ../../packages/homeops_shared
+
+dev_dependencies:
+  test: ^1.24.0

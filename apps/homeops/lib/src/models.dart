@@ -1,0 +1,374 @@
+import 'format.dart';
+
+int? _i(Object? v) => v is int ? v : (v is num ? v.toInt() : int.tryParse('${v ?? ''}'));
+double _d(Object? v) => v is num ? v.toDouble() : (double.tryParse('${v ?? ''}') ?? 0);
+double? _dn(Object? v) => v == null ? null : _d(v);
+List<String> _strs(Object? v) =>
+    v is List ? v.map((e) => e.toString()).toList() : const [];
+
+class Occurrence {
+  final String id;
+  final String billId;
+  final DateTime dueDate;
+  final int? expectedCents;
+  final int? paidCents;
+  final DateTime? paidAt;
+  final String status;
+  final String displayStatus;
+  final String? paymentMethod;
+  final String? reference;
+  final String? billName;
+  final String? currency;
+
+  const Occurrence({
+    required this.id,
+    required this.billId,
+    required this.dueDate,
+    this.expectedCents,
+    this.paidCents,
+    this.paidAt,
+    required this.status,
+    required this.displayStatus,
+    this.paymentMethod,
+    this.reference,
+    this.billName,
+    this.currency,
+  });
+
+  bool get isPaid => status == 'paid';
+  bool get isOverdue => displayStatus == 'overdue';
+
+  factory Occurrence.fromJson(Map<String, dynamic> j) => Occurrence(
+        id: j['id'].toString(),
+        billId: j['bill_id'].toString(),
+        dueDate: parseDateOnly(j['due_date']) ?? DateTime.now(),
+        expectedCents: _i(j['expected_amount_cents']),
+        paidCents: _i(j['paid_amount_cents']),
+        paidAt: parseDateOnly(j['paid_at']),
+        status: j['status'].toString(),
+        displayStatus: j['display_status'].toString(),
+        paymentMethod: j['payment_method'] as String?,
+        reference: j['reference'] as String?,
+        billName: j['bill_name'] as String?,
+        currency: j['currency'] as String?,
+      );
+}
+
+class LastPaid {
+  final DateTime? paidAt;
+  final int? amountCents;
+  final String currency;
+  final DateTime? dueDate;
+  final String? paymentMethod;
+  final String? paidBy;
+  const LastPaid({
+    this.paidAt,
+    this.amountCents,
+    required this.currency,
+    this.dueDate,
+    this.paymentMethod,
+    this.paidBy,
+  });
+}
+
+class Bill {
+  final String id;
+  final String name;
+  final String? provider;
+  final int intervalMonths;
+  final int anchorDay;
+  final int? expectedCents;
+  final String currency;
+  final List<int> reminderLeadDays;
+  final bool isActive;
+  final LastPaid? lastPaid;
+  final Occurrence? nextOccurrence;
+  final List<Occurrence> history;
+
+  const Bill({
+    required this.id,
+    required this.name,
+    this.provider,
+    required this.intervalMonths,
+    required this.anchorDay,
+    this.expectedCents,
+    required this.currency,
+    this.reminderLeadDays = const [7, 1, 0],
+    this.isActive = true,
+    this.lastPaid,
+    this.nextOccurrence,
+    this.history = const [],
+  });
+
+  factory Bill.fromJson(Map<String, dynamic> j) {
+    LastPaid? lp;
+    final rawLp = j['last_paid'];
+    if (rawLp is Map) {
+      final m = rawLp.cast<String, dynamic>();
+      lp = LastPaid(
+        paidAt: parseDateOnly(m['paid_at']),
+        amountCents: _i(m['paid_amount_cents']),
+        currency: (m['currency'] ?? j['currency'] ?? 'INR').toString(),
+        dueDate: parseDateOnly(m['due_date']),
+        paymentMethod: m['payment_method'] as String?,
+        paidBy: m['paid_by']?.toString(),
+      );
+    }
+    Occurrence? next;
+    final rawNext = j['next_occurrence'];
+    if (rawNext is Map) next = Occurrence.fromJson(rawNext.cast<String, dynamic>());
+    final hist = (j['history'] as List?)
+            ?.map((e) => Occurrence.fromJson((e as Map).cast<String, dynamic>()))
+            .toList() ??
+        const <Occurrence>[];
+    return Bill(
+      id: j['id'].toString(),
+      name: j['name'].toString(),
+      provider: j['provider'] as String?,
+      intervalMonths: _i(j['interval_months']) ?? 1,
+      anchorDay: _i(j['anchor_day']) ?? 1,
+      expectedCents: _i(j['expected_amount_cents']),
+      currency: (j['currency'] ?? 'INR').toString(),
+      reminderLeadDays:
+          (j['reminder_lead_days'] as List?)?.map((e) => _i(e) ?? 0).toList() ??
+              const [7, 1, 0],
+      isActive: j['is_active'] == true,
+      lastPaid: lp,
+      nextOccurrence: next,
+      history: hist,
+    );
+  }
+}
+
+class GroceryItem {
+  final String id;
+  final String name;
+  final String location;
+  final String unit;
+  final double quantity;
+  final double? lowStockThreshold;
+  final bool isLowStock;
+  final DateTime? expiryDate;
+  final String expiryStatus;
+  final int? daysToExpiry;
+
+  const GroceryItem({
+    required this.id,
+    required this.name,
+    required this.location,
+    required this.unit,
+    required this.quantity,
+    this.lowStockThreshold,
+    required this.isLowStock,
+    this.expiryDate,
+    required this.expiryStatus,
+    this.daysToExpiry,
+  });
+
+  String get qtyLabel => '${formatQty(quantity)} $unit';
+
+  factory GroceryItem.fromJson(Map<String, dynamic> j) => GroceryItem(
+        id: j['id'].toString(),
+        name: j['name'].toString(),
+        location: j['location'].toString(),
+        unit: j['unit'].toString(),
+        quantity: _d(j['quantity']),
+        lowStockThreshold: _dn(j['low_stock_threshold']),
+        isLowStock: j['is_low_stock'] == true,
+        expiryDate: parseDateOnly(j['expiry_date']),
+        expiryStatus: j['expiry_status'].toString(),
+        daysToExpiry: _i(j['days_to_expiry']),
+      );
+}
+
+class ShoppingItem {
+  final String id;
+  final String listId;
+  final String? groceryItemId;
+  final String name;
+  final double? quantityNeeded;
+  final String? unit;
+  final bool checked;
+
+  const ShoppingItem({
+    required this.id,
+    required this.listId,
+    this.groceryItemId,
+    required this.name,
+    this.quantityNeeded,
+    this.unit,
+    required this.checked,
+  });
+
+  factory ShoppingItem.fromJson(Map<String, dynamic> j) => ShoppingItem(
+        id: j['id'].toString(),
+        listId: j['list_id'].toString(),
+        groceryItemId: j['grocery_item_id']?.toString(),
+        name: j['name'].toString(),
+        quantityNeeded: _dn(j['quantity_needed']),
+        unit: j['unit'] as String?,
+        checked: j['checked'] == true,
+      );
+}
+
+class ShoppingList {
+  final String id;
+  final String name;
+  final String status;
+  final List<ShoppingItem> items;
+  const ShoppingList({
+    required this.id,
+    required this.name,
+    required this.status,
+    required this.items,
+  });
+
+  factory ShoppingList.fromJson(Map<String, dynamic> j) => ShoppingList(
+        id: j['id'].toString(),
+        name: j['name'].toString(),
+        status: j['status'].toString(),
+        items: (j['items'] as List? ?? const [])
+            .map((e) => ShoppingItem.fromJson((e as Map).cast<String, dynamic>()))
+            .toList(),
+      );
+}
+
+class Reminder {
+  final String id;
+  final String kind;
+  final String title;
+  final String? body;
+  final DateTime? scheduledFor;
+  final String status;
+  final DateTime? snoozedUntil;
+  final String? assignedTo;
+
+  const Reminder({
+    required this.id,
+    required this.kind,
+    required this.title,
+    this.body,
+    this.scheduledFor,
+    required this.status,
+    this.snoozedUntil,
+    this.assignedTo,
+  });
+
+  factory Reminder.fromJson(Map<String, dynamic> j) => Reminder(
+        id: j['id'].toString(),
+        kind: j['kind'].toString(),
+        title: j['title'].toString(),
+        body: j['body'] as String?,
+        scheduledFor: parseDateTime(j['scheduled_for']),
+        status: j['status'].toString(),
+        snoozedUntil: parseDateTime(j['snoozed_until']),
+        assignedTo: j['assigned_to']?.toString(),
+      );
+}
+
+class Note {
+  final String id;
+  final String title;
+  final String body;
+  final bool pinned;
+  final List<String> tags;
+  final String authorId;
+  final DateTime? updatedAt;
+
+  const Note({
+    required this.id,
+    required this.title,
+    required this.body,
+    required this.pinned,
+    required this.tags,
+    required this.authorId,
+    this.updatedAt,
+  });
+
+  factory Note.fromJson(Map<String, dynamic> j) => Note(
+        id: j['id'].toString(),
+        title: j['title'].toString(),
+        body: j['body'].toString(),
+        pinned: j['pinned'] == true,
+        tags: _strs(j['tags']),
+        authorId: j['author_id'].toString(),
+        updatedAt: parseDateTime(j['updated_at']),
+      );
+}
+
+class Dashboard {
+  final Map<String, int> counts;
+  final List<Occurrence> upcomingBills;
+  final List<Occurrence> recentPayments;
+  final DateTime? today;
+
+  const Dashboard({
+    required this.counts,
+    required this.upcomingBills,
+    required this.recentPayments,
+    this.today,
+  });
+
+  int count(String k) => counts[k] ?? 0;
+
+  factory Dashboard.fromJson(Map<String, dynamic> j) {
+    final rawCounts = (j['counts'] as Map?)?.cast<String, dynamic>() ?? {};
+    return Dashboard(
+      counts: rawCounts.map((k, v) => MapEntry(k, _i(v) ?? 0)),
+      today: parseDateOnly(j['today']),
+      upcomingBills: (j['upcoming_bills'] as List? ?? const [])
+          .map((e) => Occurrence.fromJson((e as Map).cast<String, dynamic>()))
+          .toList(),
+      recentPayments: (j['recent_payments'] as List? ?? const [])
+          .map((e) => Occurrence.fromJson((e as Map).cast<String, dynamic>()))
+          .toList(),
+    );
+  }
+}
+
+class Member {
+  final String id;
+  final String email;
+  final String displayName;
+  final String role;
+  final bool isActive;
+  final bool telegramLinked;
+
+  const Member({
+    required this.id,
+    required this.email,
+    required this.displayName,
+    required this.role,
+    required this.isActive,
+    required this.telegramLinked,
+  });
+
+  factory Member.fromJson(Map<String, dynamic> j) => Member(
+        id: j['id'].toString(),
+        email: j['email'].toString(),
+        displayName: j['display_name'].toString(),
+        role: j['role'].toString(),
+        isActive: j['is_active'] == true,
+        telegramLinked: j['telegram_linked'] == true,
+      );
+}
+
+class Household {
+  final String id;
+  final String name;
+  final String timezone;
+  final String defaultCurrency;
+  const Household({
+    required this.id,
+    required this.name,
+    required this.timezone,
+    required this.defaultCurrency,
+  });
+
+  factory Household.fromJson(Map<String, dynamic> j) => Household(
+        id: j['id'].toString(),
+        name: j['name'].toString(),
+        timezone: j['timezone'].toString(),
+        defaultCurrency: j['default_currency'].toString(),
+      );
+}
