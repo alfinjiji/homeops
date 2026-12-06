@@ -127,6 +127,9 @@ class HomeOpsApp {
 
     switch (seg[0]) {
       case 'bills':
+        if (seg.length == 2 && seg[1] == 'trends' && m == 'GET') {
+          return bills.trends(req, user);
+        }
         if (seg.length == 1 && m == 'GET') return bills.list(req, user);
         if (seg.length == 1 && m == 'POST') return bills.create(req, user);
         if (seg.length == 2) {
@@ -139,6 +142,10 @@ class HomeOpsApp {
         }
         if (seg.length == 5 && seg[2] == 'occurrences' && seg[4] == 'pay' && m == 'POST') {
           return bills.pay(req, user, seg[1], seg[3]);
+        }
+        if (seg.length == 5 && seg[2] == 'occurrences' && seg[4] == 'receipts') {
+          if (m == 'GET') return bills.listReceipts(req, user, seg[1], seg[3]);
+          if (m == 'POST') return bills.uploadReceipt(req, user, seg[1], seg[3]);
         }
         break;
       case 'categories':
@@ -157,6 +164,9 @@ class HomeOpsApp {
         }
         if (seg.length == 3 && seg[2] == 'movements' && m == 'GET') {
           return grocery.movements(req, user, seg[1]);
+        }
+        if (seg.length == 3 && seg[2] == 'batches' && m == 'GET') {
+          return grocery.batches(req, user, seg[1]);
         }
         break;
       case 'shopping-lists':
@@ -230,6 +240,14 @@ class HomeOpsApp {
         }
         if (seg.length == 4 && seg[1] == 'services' && m == 'POST') {
           return server.action(req, user, seg[2], seg[3]);
+        }
+        break;
+      case 'receipts':
+        if (seg.length == 3 && seg[2] == 'content' && m == 'GET') {
+          return bills.receiptContent(user, seg[1]);
+        }
+        if (seg.length == 2 && m == 'DELETE') {
+          return bills.deleteReceipt(user, seg[1]);
         }
         break;
       case 'export':

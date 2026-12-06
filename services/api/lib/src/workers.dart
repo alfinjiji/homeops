@@ -4,6 +4,7 @@ import 'common.dart';
 import 'config.dart';
 import 'db.dart';
 import 'helpers.dart';
+import 'mailer.dart';
 import 'security.dart';
 import 'telegram.dart';
 
@@ -13,6 +14,7 @@ import 'telegram.dart';
 Future<Map<String, Object?>> runReminderTick(
   Db db, {
   TelegramBot? telegram,
+  Mailer? mailer,
   DateTime? nowOverride,
 }) async {
   final now = (nowOverride ?? DateTime.now()).toUtc();
@@ -211,6 +213,44 @@ Future<Map<String, Object?>> runReminderTick(
           ''', {
             'st': ok ? 'sent' : 'failed',
             'ext': extId,
+            'err': ok ? null : '$lastErr',
+            'now': ok ? now : null,
+            'id': claim.first['id'].toString(),
+          });
+          if (ok) delivered++;
+        }
+      }
+
+      // Email channel (Phase 3): same claim-first pattern as Telegram.
+      final email = u['email']?.toString();
+      if (mailer != null && email != null && email.isNotEmpty) {
+        final claim = await db.query('''
+          INSERT INTO notification_deliveries(reminder_id, channel, recipient_id, status, error)
+          VALUES (@r,'email',@u,'failed','pending')
+          ON CONFLICT (reminder_id, channel, recipient_id) DO NOTHING
+          RETURNING id
+        ''', {'r': r['id'].toString(), 'u': uid});
+        if (claim.isNotEmpty) {
+          Object? lastErr;
+          var ok = false;
+          for (var attempt = 0; attempt < 3 && !ok; attempt++) {
+            try {
+              await mailer.send(email, r['title'].toString(), text);
+              ok = true;
+            } catch (e) {
+              lastErr = e;
+              if (attempt < 2) {
+                await Future<void>.delayed(
+                    Duration(milliseconds: 50 * (attempt + 1)));
+              }
+            }
+          }
+          await db.query('''
+            UPDATE notification_deliveries
+            SET status=@st, error=@err, sent_at=@now
+            WHERE id=@id
+          ''', {
+            'st': ok ? 'sent' : 'failed',
             'err': ok ? null : '$lastErr',
             'now': ok ? now : null,
             'id': claim.first['id'].toString(),

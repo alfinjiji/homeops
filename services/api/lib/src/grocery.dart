@@ -52,6 +52,31 @@ class GroceryHandler {
     };
   }
 
+  Map<String, Object?> batchJson(Map<String, Object?> r) => {
+        'id': r['id'].toString(),
+        'grocery_item_id': r['grocery_item_id'].toString(),
+        'quantity': asDouble(r['quantity']) ?? 0,
+        'expiry_date':
+            asDate(r['expiry_date']) == null ? null : isoDate(asDate(r['expiry_date'])),
+        'purchased_at': asDateTime(r['purchased_at'])?.toIso8601String(),
+        'note': r['note'],
+      };
+
+  Future<List<Map<String, Object?>>> batchesOf(String itemId) async {
+    final rows = await db.query('''
+      SELECT * FROM grocery_batches WHERE grocery_item_id=@i
+      ORDER BY expiry_date ASC NULLS LAST, purchased_at ASC
+    ''', {'i': itemId});
+    return rows.map(batchJson).toList();
+  }
+
+  Future<Map<String, Object?>> itemJsonFull(
+      Map<String, Object?> r, DateTime today) async {
+    final base = itemJson(r, today);
+    base['batches'] = await batchesOf(r['id'].toString());
+    return base;
+  }
+
   Future<Map<String, Object?>> _item(String id, String hid) async {
     final r = await db.queryOne(
         'SELECT * FROM grocery_items WHERE id=@id AND household_id=@h AND archived_at IS NULL',
@@ -95,8 +120,11 @@ class GroceryHandler {
       'qp': '%${q.replaceAll('%', r'\%').replaceAll('_', r'\_')}%',
       'lim': page.limit + 1, 'off': page.offset,
     });
-    return jsonOk(page.envelope(
-        rows.map((r) => itemJson(r, today)).toList(), rows.length));
+    final items = <Object?>[];
+    for (final r in rows) {
+      items.add(await itemJsonFull(r, today));
+    }
+    return jsonOk(page.envelope(items, rows.length));
   }
 
   Future<Response> create(Request req, AuthUser user) async {
@@ -124,29 +152,39 @@ class GroceryHandler {
     if (dup != null) {
       throw ApiException.conflict('item with this name already exists in $location');
     }
-    final row = await db.queryOne('''
-      INSERT INTO grocery_items(household_id, category_id, name, location, unit,
-        quantity, low_stock_threshold, expiry_date, notes)
-      VALUES (@h,@cat,@name,@loc,@unit,@qty,@thr,@exp,@notes) RETURNING *
-    ''', {
-      'h': hid, 'cat': catId, 'name': name, 'loc': location, 'unit': unit,
-      'qty': qty, 'thr': threshold, 'exp': expiry, 'notes': optString(b, 'notes'),
+    late Map<String, Object?> row;
+    await db.transaction<void>((tx) async {
+      final ins = await tx.queryOne('''
+        INSERT INTO grocery_items(household_id, category_id, name, location, unit,
+          quantity, low_stock_threshold, expiry_date, notes)
+        VALUES (@h,@cat,@name,@loc,@unit,@qty,@thr,@exp,@notes) RETURNING *
+      ''', {
+        'h': hid, 'cat': catId, 'name': name, 'loc': location, 'unit': unit,
+        'qty': qty, 'thr': threshold, 'exp': expiry, 'notes': optString(b, 'notes'),
+      });
+      row = ins!;
+      if (qty != 0) {
+        final batch = await tx.queryOne('''
+          INSERT INTO grocery_batches(grocery_item_id, quantity, expiry_date)
+          VALUES (@i,@q,@exp) RETURNING id
+        ''', {'i': row['id'].toString(), 'q': qty, 'exp': expiry});
+        await tx.execute('''
+          INSERT INTO stock_movements(grocery_item_id, delta, kind, actor_id, batch_id, note)
+          VALUES (@i,@d,'restock',@a,@batch,@n)
+        ''', {
+          'i': row['id'].toString(), 'd': qty, 'a': user.id,
+          'batch': batch!['id'].toString(), 'n': 'initial stock',
+        });
+      }
     });
-    if (row == null) throw ApiException.internal('grocery insert failed');
-    if (qty != 0) {
-      await db.query('''
-        INSERT INTO stock_movements(grocery_item_id, delta, kind, actor_id, note)
-        VALUES (@i,@d,'restock',@a,@n)
-      ''', {'i': row['id'].toString(), 'd': qty, 'a': user.id, 'n': 'initial stock'});
-    }
-    return jsonOk(itemJson(row, today), status: 201);
+    return jsonOk(await itemJsonFull(row, today), status: 201);
   }
 
   Future<Response> getOne(Request req, AuthUser user, String id) async {
     final hid = await resolveHousehold(
         auth, user, req.url.queryParameters['household_id']);
     final today = await _today(hid);
-    return jsonOk(itemJson(await _item(id, hid), today));
+    return jsonOk(await itemJsonFull(await _item(id, hid), today));
   }
 
   Future<Response> patch(Request req, AuthUser user, String id) async {
@@ -190,7 +228,18 @@ class GroceryHandler {
     if (dup != null) throw ApiException.conflict('duplicate item name in location');
     final rows = await db.query(
         'UPDATE grocery_items SET ${sets.join(', ')} WHERE id=@id RETURNING *', params);
-    return jsonOk(itemJson(rows.first, today));
+    if (b.containsKey('expiry_date')) {
+      // Keep the earliest batch in sync with the item-level expiry patch.
+      final batch = await db.queryOne('''
+        SELECT id FROM grocery_batches WHERE grocery_item_id=@i
+        ORDER BY expiry_date ASC NULLS LAST, purchased_at ASC LIMIT 1
+      ''', {'i': id});
+      if (batch != null) {
+        await db.query('UPDATE grocery_batches SET expiry_date=@e WHERE id=@bid',
+            {'e': params['exp'], 'bid': batch['id'].toString()});
+      }
+    }
+    return jsonOk(await itemJsonFull(rows.first, today));
   }
 
   Future<Response> archive(Request req, AuthUser user, String id) async {
@@ -209,6 +258,7 @@ class GroceryHandler {
         'kind': r['kind'],
         'actor_id': r['actor_id'].toString(),
         'shopping_item_id': r['shopping_item_id']?.toString(),
+        'batch_id': r['batch_id']?.toString(),
         'note': r['note'],
         'created_at': asDateTime(r['created_at'])?.toIso8601String(),
       };
@@ -226,10 +276,28 @@ class GroceryHandler {
         rows.map(movementJson).toList(), rows.length));
   }
 
-  /// Transactional stock change: locks the item row, writes movement + qty.
+  Future<Response> batches(Request req, AuthUser user, String id) async {
+    final hid = await resolveHousehold(
+        auth, user, req.url.queryParameters['household_id']);
+    await _item(id, hid);
+    return jsonOk({'items': await batchesOf(id)});
+  }
+
+  /// Batch-aware transactional stock change (task 3.1a):
+  /// - positive delta: adds to [batchId] (optionally setting its expiry),
+  ///   else creates a new batch when [expiryDate] is given, else adds to the
+  ///   freshest (latest-expiry) batch / a new no-expiry batch.
+  /// - negative delta: consumes earliest-expiry batches first (no-expiry
+  ///   last), or only [batchId] when given. One movement row per batch slice;
+  ///   the returned movement is the first slice.
+  /// - item.quantity / expiry_date are recomputed from batches afterwards.
   Future<Map<String, Object?>> applyAdjust(
       Tx tx, String itemId, double delta, String kind, String actorId,
-      {String? note, String? shoppingItemId, String? clientOpId}) async {
+      {String? note,
+      String? shoppingItemId,
+      String? clientOpId,
+      String? batchId,
+      DateTime? expiryDate}) async {
     final item = await tx.queryOne(
         'SELECT * FROM grocery_items WHERE id=@id FOR UPDATE', {'id': itemId});
     if (item == null) throw ApiException.notFound('grocery item not found');
@@ -241,23 +309,118 @@ class GroceryHandler {
           {'op': clientOpId});
       if (existing != null) return existing;
     }
-    final newQty = (asDouble(item['quantity']) ?? 0) + delta;
-    if (newQty < 0) {
+    final before = asDouble(item['quantity']) ?? 0;
+    if (before + delta < 0) {
       throw ApiException.unprocessable('quantity cannot go below 0');
     }
     if (kind == 'adjust' && (note == null || note.isEmpty)) {
       throw ApiException.unprocessable('adjust requires a note (reason)');
     }
-    await tx.execute('UPDATE grocery_items SET quantity=@q WHERE id=@id',
-        {'q': newQty, 'id': itemId});
-    final mv = await tx.queryOne('''
-      INSERT INTO stock_movements(grocery_item_id, delta, kind, actor_id, shopping_item_id, client_op_id, note)
-      VALUES (@i,@d,@k,@a,@s,@op,@n) RETURNING *
-    ''', {
-      'i': itemId, 'd': delta, 'k': kind, 'a': actorId,
-      's': shoppingItemId, 'op': clientOpId, 'n': note,
-    });
-    return mv!;
+    final amount = delta.abs();
+    final slices = <({String batchId, double qty})>[];
+
+    if (delta > 0) {
+      Map<String, Object?>? batch;
+      if (batchId != null) {
+        batch = await tx.queryOne(
+            'SELECT * FROM grocery_batches WHERE id=@bid AND grocery_item_id=@i FOR UPDATE',
+            {'bid': batchId, 'i': itemId});
+        if (batch == null) {
+          throw ApiException.unprocessable('batch not found for this item');
+        }
+        if (expiryDate != null) {
+          await tx.execute(
+              'UPDATE grocery_batches SET expiry_date=@e WHERE id=@bid',
+              {'e': expiryDate, 'bid': batchId});
+        }
+      } else if (expiryDate != null) {
+        batch = await tx.queryOne('''
+          INSERT INTO grocery_batches(grocery_item_id, quantity, expiry_date)
+          VALUES (@i,0,@e) RETURNING *
+        ''', {'i': itemId, 'e': expiryDate});
+      } else {
+        batch = await tx.queryOne('''
+          SELECT * FROM grocery_batches WHERE grocery_item_id=@i
+          ORDER BY expiry_date DESC NULLS LAST, purchased_at DESC
+          LIMIT 1 FOR UPDATE
+        ''', {'i': itemId});
+        batch ??= await tx.queryOne('''
+          INSERT INTO grocery_batches(grocery_item_id, quantity, expiry_date)
+          VALUES (@i,0,NULL) RETURNING *
+        ''', {'i': itemId});
+      }
+      final bid = batch!['id'].toString();
+      await tx.execute(
+          'UPDATE grocery_batches SET quantity=quantity+@q WHERE id=@bid',
+          {'q': amount, 'bid': bid});
+      slices.add((batchId: bid, qty: amount));
+    } else {
+      final batches = batchId != null
+          ? await tx.query(
+              'SELECT * FROM grocery_batches WHERE id=@bid AND grocery_item_id=@i FOR UPDATE',
+              {'bid': batchId, 'i': itemId})
+          : await tx.query('''
+              SELECT * FROM grocery_batches WHERE grocery_item_id=@i AND quantity > 0
+              ORDER BY expiry_date ASC NULLS LAST, purchased_at ASC
+              FOR UPDATE
+            ''', {'i': itemId});
+      if (batchId != null && batches.isEmpty) {
+        throw ApiException.unprocessable('batch not found for this item');
+      }
+      var remaining = amount;
+      for (final b in batches) {
+        if (remaining <= 0) break;
+        final avail = asDouble(b['quantity']) ?? 0;
+        if (avail <= 0) continue;
+        final take = avail < remaining ? avail : remaining;
+        final bid = b['id'].toString();
+        await tx.execute(
+            'UPDATE grocery_batches SET quantity=quantity-@q WHERE id=@bid',
+            {'q': take, 'bid': bid});
+        slices.add((batchId: bid, qty: take));
+        remaining -= take;
+      }
+      if (remaining > 0.0000001) {
+        throw ApiException.unprocessable('quantity cannot go below 0');
+      }
+    }
+
+    Map<String, Object?>? first;
+    for (var i = 0; i < slices.length; i++) {
+      final s = slices[i];
+      final mv = await tx.queryOne('''
+        INSERT INTO stock_movements(grocery_item_id, delta, kind, actor_id, shopping_item_id, client_op_id, batch_id, note)
+        VALUES (@i,@d,@k,@a,@s,@op,@bid,@n) RETURNING *
+      ''', {
+        'i': itemId,
+        'd': delta > 0 ? s.qty : -s.qty,
+        'k': kind,
+        'a': actorId,
+        's': shoppingItemId,
+        // Only the first slice carries the idempotency key (unique index).
+        'op': i == 0 ? clientOpId : null,
+        'bid': s.batchId,
+        'n': note,
+      });
+      first ??= mv;
+    }
+
+    final sums = await tx.queryOne('''
+      SELECT coalesce(sum(quantity),0) AS q,
+             min(expiry_date) FILTER (WHERE quantity > 0) AS e
+      FROM grocery_batches WHERE grocery_item_id=@i
+    ''', {'i': itemId});
+    final totalQty = asDouble(sums?['q']) ?? (before + delta);
+    final minExpiry = asDate(sums?['e']);
+    if (totalQty > 0) {
+      await tx.execute(
+          'UPDATE grocery_items SET quantity=@q, expiry_date=@e WHERE id=@id',
+          {'q': totalQty, 'e': minExpiry, 'id': itemId});
+    } else {
+      await tx.execute('UPDATE grocery_items SET quantity=@q WHERE id=@id',
+          {'q': totalQty, 'id': itemId});
+    }
+    return first!;
   }
 
   Future<Response> adjust(Request req, AuthUser user, String id) async {
@@ -282,7 +445,11 @@ class GroceryHandler {
       movement = await applyAdjust(tx, id, delta, kind, user.id,
           note: optString(b, 'note'),
           shoppingItemId: shoppingItemId,
-          clientOpId: optString(b, 'client_op_id'));
+          clientOpId: optString(b, 'client_op_id'),
+          batchId: optString(b, 'batch_id'),
+          expiryDate: b['expiry_date'] == null
+              ? null
+              : parseBodyDate(b['expiry_date'], 'expiry_date'));
       updated = (await tx.queryOne(
           'SELECT * FROM grocery_items WHERE id=@id', {'id': id}))!;
     });
@@ -291,7 +458,7 @@ class GroceryHandler {
       'movement_id': movement['id'].toString(),
     });
     return jsonOk({
-      'item': itemJson(updated, today),
+      'item': await itemJsonFull(updated, today),
       'movement': movementJson(movement),
     });
   }
@@ -446,7 +613,11 @@ class GroceryHandler {
     late Map<String, Object?> movement;
     await db.transaction<void>((tx) async {
       movement = await applyAdjust(tx, giId, qty, 'purchase', user.id,
-          note: 'restocked from shopping list', shoppingItemId: itemId);
+          note: 'restocked from shopping list',
+          shoppingItemId: itemId,
+          expiryDate: b['expiry_date'] == null
+              ? null
+              : parseBodyDate(b['expiry_date'], 'expiry_date'));
       await tx.execute('''
         UPDATE shopping_items SET checked=true, checked_by=@by, checked_at=now()
         WHERE id=@id

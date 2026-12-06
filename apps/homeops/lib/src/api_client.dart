@@ -395,6 +395,8 @@ class ApiClient {
     String kind, {
     String? note,
     String? clientOpId,
+    String? batchId,
+    DateTime? expiryDate,
   }) async {
     final opId = clientOpId ?? OfflineCache.newOpId();
     final body = <String, Object?>{
@@ -402,6 +404,10 @@ class ApiClient {
       'kind': kind,
       if (note != null) 'note': note,
       'client_op_id': opId,
+      if (batchId != null) 'batch_id': batchId,
+      if (expiryDate != null)
+        'expiry_date':
+            '${expiryDate.year}-${expiryDate.month.toString().padLeft(2, '0')}-${expiryDate.day.toString().padLeft(2, '0')}',
     };
     try {
       final j = await _request('POST', '/grocery-items/$itemId/adjust', body: body);
@@ -415,6 +421,8 @@ class ApiClient {
           'delta': delta,
           'kind': kind,
           if (note != null) 'note': note,
+          if (batchId != null) 'batch_id': batchId,
+          if (expiryDate != null) 'expiry_date': body['expiry_date'],
         });
         return AdjustResult.queued(opId);
       }
@@ -434,6 +442,8 @@ class ApiClient {
           'kind': op['kind'],
           'note': op['note'],
           'client_op_id': op['client_op_id'],
+          if (op['batch_id'] != null) 'batch_id': op['batch_id'],
+          if (op['expiry_date'] != null) 'expiry_date': op['expiry_date'],
         });
         await c.removeOp(op['client_op_id'].toString());
         applied++;
@@ -580,6 +590,62 @@ class ApiClient {
   Future<Map<String, dynamic>> serverAction(String service, String action) =>
       _request('POST', '/server/services/$service/$action',
           body: {'confirm': true});
+
+  Future<List<TrendPoint>> getBillTrends({String? billId, int months = 12}) async {
+    final qs = StringBuffer('/bills/trends?months=$months');
+    if (billId != null) qs.write('&bill_id=$billId');
+    final j = await _request('GET', qs.toString());
+    return (j['months'] as List? ?? const [])
+        .map((e) => TrendPoint.fromJson((e as Map).cast<String, dynamic>()))
+        .toList();
+  }
+
+  Future<List<ReceiptFile>> getReceipts(String billId, String occId) async {
+    final j = await _request('GET', '/bills/$billId/occurrences/$occId/receipts');
+    return (j['items'] as List? ?? const [])
+        .map((e) => ReceiptFile.fromJson((e as Map).cast<String, dynamic>()))
+        .toList();
+  }
+
+  Future<ReceiptFile> uploadReceipt(
+    String billId,
+    String occId, {
+    required String filename,
+    required String contentType,
+    required List<int> bytes,
+  }) async {
+    final j = await _request('POST', '/bills/$billId/occurrences/$occId/receipts',
+        body: {
+          'filename': filename,
+          'content_type': contentType,
+          'content_base64': base64Encode(bytes),
+        });
+    return ReceiptFile.fromJson(j);
+  }
+
+  Future<List<int>> downloadReceipt(String receiptId) async {
+    final access = await tokens.readAccess();
+    final res = await _http.get(
+      Uri.parse('$baseUrl/receipts/$receiptId/content'),
+      headers: {
+        if (access != null) 'authorization': 'Bearer $access',
+      },
+    );
+    if (res.statusCode == 401) {
+      // one refresh attempt, like _request
+      if (await _refreshTokens()) {
+        return downloadReceipt(receiptId);
+      }
+    }
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw ApiException(res.statusCode, 'error', 'download failed (${res.statusCode})');
+    }
+    return res.bodyBytes;
+  }
+
+  Future<void> deleteReceipt(String receiptId) async {
+    await _request('DELETE', '/receipts/$receiptId');
+  }
 
   Future<Map<String, dynamic>> telegramLinkCode() =>
       _request('POST', '/settings/telegram/link-code', body: {});

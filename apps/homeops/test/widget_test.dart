@@ -73,6 +73,36 @@ class FakeApiClient extends ApiClient {
   Future<List<Note>> getNotes({String search = ''}) async => const [];
 
   @override
+  Future<List<GroceryItem>> getGrocery({String? location, String query = ''}) async =>
+      [
+        GroceryItem(
+          id: 'item1',
+          name: 'Milk',
+          location: 'fridge',
+          unit: 'L',
+          quantity: 3,
+          lowStockThreshold: 2,
+          isLowStock: false,
+          expiryDate: DateTime.now().add(const Duration(days: 1)),
+          expiryStatus: 'expiring_soon',
+          daysToExpiry: 1,
+          batches: [
+            GroceryBatch(
+                id: 'b1',
+                quantity: 1,
+                expiryDate: DateTime.now().add(const Duration(days: 1))),
+            GroceryBatch(
+                id: 'b2',
+                quantity: 2,
+                expiryDate: DateTime.now().add(const Duration(days: 10))),
+          ],
+        ),
+      ];
+
+  @override
+  Future<List<Map<String, dynamic>>> getMovements(String itemId) async => const [];
+
+  @override
   Future<List<ServerHost>> getServerHosts() async => [
         ServerHost(
           id: 'h1',
@@ -147,6 +177,19 @@ void main() {
     expect(find.text('Home server'), findsOneWidget);
     expect(find.text('web'), findsOneWidget);
     expect(find.text('Running'), findsOneWidget);
+  });
+
+  testWidgets('grocery detail shows batches earliest-first', (tester) async {
+    _phoneSurface(tester);
+    await tester.pumpWidget(_shell(FakeApiClient()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Grocery').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Milk'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Batches (earliest expiry first)'), findsOneWidget);
+    expect(find.textContaining('1 L'), findsWidgets);
+    expect(find.textContaining('expires'), findsWidgets);
   });
 
   testWidgets('empty dashboard shows the all-caught-up state', (tester) async {

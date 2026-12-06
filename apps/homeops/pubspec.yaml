@@ -43,6 +43,8 @@ dependencies:
   timezone: ^0.11.0
   homeops_shared:
     path: ../../packages/homeops_shared
+  mobile_scanner: ^7.5.0
+  file_picker: ^13.5.0
 
 dev_dependencies:
   flutter_test:

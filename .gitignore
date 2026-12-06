@@ -15,6 +15,7 @@ apps/homeops/.flutter-plugins-dependencies
 # backend build artefacts
 services/api/.dart_tool/
 infra/backups-local/
+dist/
 apps/homeops/.dart_tool/
 # OS
 .DS_Store

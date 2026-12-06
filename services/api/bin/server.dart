@@ -8,6 +8,7 @@ import '../lib/src/auth_service.dart';
 import '../lib/src/config.dart';
 import '../lib/src/db.dart';
 import '../lib/src/docker_client.dart';
+import '../lib/src/mailer.dart';
 import '../lib/src/postgres_db.dart';
 import '../lib/src/server_poller.dart';
 import '../lib/src/telegram.dart';
@@ -36,9 +37,19 @@ Future<void> main(List<String> args) async {
     unawaited(telegramLoop(db, telegram));
   }
 
+  final Mailer? mailer = config.smtpHost == null
+      ? null
+      : SmtpMailer(
+          host: config.smtpHost!,
+          port: config.smtpPort,
+          username: config.smtpUser,
+          password: config.smtpPassword,
+          from: config.smtpFrom,
+        );
+
   Future<void> tick() async {
     try {
-      await runReminderTick(db, telegram: telegram);
+      await runReminderTick(db, telegram: telegram, mailer: mailer);
     } catch (e, st) {
       stderr.writeln('reminder tick failed: $e\n$st');
     }
