@@ -188,7 +188,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         const SizedBox(height: 12),
         const Text(
-          'Server management (containers, restart) arrives in Phase 2.',
+          'Server management (containers, start/stop/restart) is in the Server tab.',
           style: TextStyle(color: kText3, fontSize: 13),
         ),
       ],

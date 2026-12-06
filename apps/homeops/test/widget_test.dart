@@ -71,6 +71,31 @@ class FakeApiClient extends ApiClient {
 
   @override
   Future<List<Note>> getNotes({String search = ''}) async => const [];
+
+  @override
+  Future<List<ServerHost>> getServerHosts() async => [
+        ServerHost(
+          id: 'h1',
+          name: 'home-server',
+          hostname: 'home-server',
+          stale: false,
+        ),
+      ];
+
+  @override
+  Future<List<ServerService>> getServerServices() async => [
+        ServerService(
+          id: 's1',
+          hostName: 'home-server',
+          composeProject: 'infra',
+          serviceName: 'web',
+          containerName: 'infra-web-1',
+          image: 'caddy:2',
+          status: 'running',
+          health: 'healthy',
+          stale: false,
+        ),
+      ];
 }
 
 Widget _shell(FakeApiClient api) {
@@ -111,6 +136,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Electricity'), findsWidgets);
     expect(find.textContaining('last paid'), findsWidgets);
+  });
+
+  testWidgets('server screen lists services from the snapshot', (tester) async {
+    _phoneSurface(tester);
+    await tester.pumpWidget(_shell(FakeApiClient()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Server'));
+    await tester.pumpAndSettle();
+    expect(find.text('Home server'), findsOneWidget);
+    expect(find.text('web'), findsOneWidget);
+    expect(find.text('Running'), findsOneWidget);
   });
 
   testWidgets('empty dashboard shows the all-caught-up state', (tester) async {

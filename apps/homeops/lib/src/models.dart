@@ -353,6 +353,80 @@ class Member {
       );
 }
 
+class ServerHost {
+  final String id;
+  final String name;
+  final String hostname;
+  final DateTime? lastSeenAt;
+  final DateTime? lastSnapshotAt;
+  final bool stale;
+  const ServerHost({
+    required this.id,
+    required this.name,
+    required this.hostname,
+    this.lastSeenAt,
+    this.lastSnapshotAt,
+    required this.stale,
+  });
+
+  factory ServerHost.fromJson(Map<String, dynamic> j) => ServerHost(
+        id: j['id'].toString(),
+        name: j['name'].toString(),
+        hostname: j['hostname'].toString(),
+        lastSeenAt: parseDateTime(j['agent_last_seen_at']),
+        lastSnapshotAt: parseDateTime(j['last_snapshot_at']),
+        stale: j['stale'] == true,
+      );
+}
+
+class ServerService {
+  final String id;
+  final String hostName;
+  final String composeProject;
+  final String serviceName;
+  final String? containerName;
+  final String? image;
+  final String status;
+  final String? health;
+  final double? cpuPercent;
+  final int? memBytes;
+  final DateTime? snapshotAt;
+  final bool stale;
+
+  const ServerService({
+    required this.id,
+    required this.hostName,
+    required this.composeProject,
+    required this.serviceName,
+    this.containerName,
+    this.image,
+    required this.status,
+    this.health,
+    this.cpuPercent,
+    this.memBytes,
+    this.snapshotAt,
+    required this.stale,
+  });
+
+  bool get isRunning => status == 'running';
+  bool get isDown => !isRunning || health == 'unhealthy';
+
+  factory ServerService.fromJson(Map<String, dynamic> j) => ServerService(
+        id: j['id'].toString(),
+        hostName: j['host_name'].toString(),
+        composeProject: j['compose_project'].toString(),
+        serviceName: j['service_name'].toString(),
+        containerName: j['container_name'] as String?,
+        image: j['image'] as String?,
+        status: j['status'].toString(),
+        health: j['health'] as String?,
+        cpuPercent: _dn(j['cpu_percent']),
+        memBytes: _i(j['mem_bytes']),
+        snapshotAt: parseDateTime(j['snapshot_at']),
+        stale: j['stale'] == true,
+      );
+}
+
 class Household {
   final String id;
   final String name;

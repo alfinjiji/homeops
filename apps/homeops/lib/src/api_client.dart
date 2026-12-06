@@ -563,6 +563,24 @@ class ApiClient {
   Future<Map<String, dynamic>> createInvite(String email, String role) =>
       _request('POST', '/invites', body: {'email': email, 'role': role});
 
+  Future<List<ServerHost>> getServerHosts() async {
+    final j = await _request('GET', '/server/hosts');
+    return (j['items'] as List? ?? const [])
+        .map((e) => ServerHost.fromJson((e as Map).cast<String, dynamic>()))
+        .toList();
+  }
+
+  Future<List<ServerService>> getServerServices() async {
+    final j = await _request('GET', '/server/services');
+    return (j['items'] as List? ?? const [])
+        .map((e) => ServerService.fromJson((e as Map).cast<String, dynamic>()))
+        .toList();
+  }
+
+  Future<Map<String, dynamic>> serverAction(String service, String action) =>
+      _request('POST', '/server/services/$service/$action',
+          body: {'confirm': true});
+
   Future<Map<String, dynamic>> telegramLinkCode() =>
       _request('POST', '/settings/telegram/link-code', body: {});
 }
