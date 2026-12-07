@@ -55,11 +55,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev g++ libsecret-1-dev
       - uses: android-actions/setup-android@v4
-      - name: Install Android 37 platform (flutter_local_notifications requires compileSdk 37)
-        run: |
-          SDKMANAGER=$(find "${ANDROID_HOME:-$HOME/android-sdk}/cmdline-tools" -name sdkmanager -type f | head -1)
-          echo "sdkmanager: $SDKMANAGER"
-          "$SDKMANAGER" "platforms;android-37"
       - name: Analyze, test, build Linux desktop + Android APK
         working-directory: apps/homeops
         run: |
