@@ -2,8 +2,8 @@
 
 ## Linux desktop (built and packaged here)
 
-Requires Linux build deps: `clang cmake ninja-build pkg-config libgtk-3-dev g++`
-(Debian/Ubuntu names). Then:
+Requires Linux build deps: `clang cmake ninja-build pkg-config libgtk-3-dev g++ libsecret-1-dev`
+(Debian/Ubuntu names; `libsecret-1-dev` is needed by flutter_secure_storage_linux). Then:
 
 ```bash
 infra/release/build-linux.sh            # -> dist/homeops-linux-x64.tar.gz (+ .sha256)
