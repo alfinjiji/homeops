@@ -30,6 +30,36 @@ docker compose exec api homeops-bootstrap --email you@example.com --password '�
 
 Backups: see [`docs/runbooks/backup-restore.md`](docs/runbooks/backup-restore.md).
 
+## Install the client app
+
+Get the latest build from [GitHub Releases](https://github.com/alfinjiji/homeops/releases/latest) (or `gh release download -D /tmp/homeops-release`), verify it with the included `sha256sums.txt` (`sha256sum -c sha256sums.txt`), then install for your platform. Clients connect to your server over LAN/VPN — set the server URL under **Settings** on first launch.
+
+### Linux (.deb installer, recommended)
+
+```bash
+sudo apt install ./homeops_0.1.1-1_amd64.deb   # adjust the version to what you downloaded
+homeops                                        # or launch "HomeOps" from your app menu
+```
+
+Installs to `/opt/homeops` with a launcher, desktop entry and icon. Remove with `sudo apt remove homeops`.
+No apt repository backs the package yet, so there is no `apt upgrade` path — see *Updates* below.
+
+### Linux (tarball)
+
+```bash
+tar -xzf homeops_0.1.1_linux-x64.tar.gz
+./bundle/homeops
+```
+
+### Android (APK sideload)
+
+Download `homeops_0.1.1_android.apk`, allow installs from your browser/files app, and open it.
+Current builds are debug-signed until a release keystore is configured (see `docs/runbooks/releases.md`), so today's APKs upgrade in place; the first properly signed build will require uninstalling first (only local cache/settings are lost — all household data lives on the server).
+
+### Updates
+
+Since 0.1.1 the app checks GitHub's latest release on startup and shows a banner (*“HomeOps vX.Y.Z is available”*) when one is newer than yours — tap **View release**, download the new `.deb`/APK, and install it over the old one (your server data, login and settings carry over). You can also check manually anytime under **Settings → Check for updates**. There is no silent auto-install: browsers/Android/local `.deb` files can't replace themselves without you (and `sudo apt`, for the deb).
+
 ## Develop
 
 ```bash
