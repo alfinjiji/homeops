@@ -18,7 +18,7 @@ class OfflineCache {
   final Directory? _overrideDir;
   Directory? _dir;
 
-  OfflineCache({Directory? overrideDir}) : _overrideDir = overrideDir;
+  OfflineCache({this._overrideDir});
 
   Future<Directory> _directory() async {
     if (_dir != null) return _dir!;
