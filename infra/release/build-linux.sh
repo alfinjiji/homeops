@@ -13,7 +13,7 @@ if [ -n "${BUNDLE_DIR:-}" ]; then
   echo "packaging existing bundle: ${BUNDLE_DIR}"
 else
   BUNDLE_DIR="${REPO_ROOT}/apps/homeops/build/linux/x64/release/bundle"
-  echo "building Linux release (requires clang/cmake/ninja/libgtk-3-dev)..."
+  echo "building Linux release (requires clang/cmake/ninja/libgtk-3-dev/libsecret-1-dev)..."
   (cd "${REPO_ROOT}/apps/homeops" && "${FLUTTER}" pub get && "${FLUTTER}" build linux --release)
 fi
 

@@ -191,16 +191,15 @@ class _NotesScreenState extends State<NotesScreen> {
             if (existing != null)
               TextButton(
                 onPressed: () async {
+                  final messenger = ScaffoldMessenger.of(context);
                   Navigator.pop(context, false);
                   try {
                     await widget.api.archiveNote(existing.id);
                   } catch (e) {
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('Could not archive: $e')));
-                    }
+                    messenger.showSnackBar(
+                        SnackBar(content: Text('Could not archive: $e')));
                   }
-                  _reload();
+                  if (mounted) _reload();
                 },
                 child: const Text('Archive', style: TextStyle(color: kDanger)),
               ),

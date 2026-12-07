@@ -489,16 +489,14 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
       builder: (_) => _MarkPaidSheet(bill: bill, occurrence: next),
     );
     if (result == null || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
     try {
       await widget.api.payOccurrence(bill.id, next.id, result);
+      if (!mounted) return;
       _reload();
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Payment recorded')));
+      messenger.showSnackBar(const SnackBar(content: Text('Payment recorded')));
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Could not record payment: $e')));
-      }
+      messenger.showSnackBar(SnackBar(content: Text('Could not record payment: $e')));
     }
   }
 }

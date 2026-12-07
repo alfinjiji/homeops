@@ -5,6 +5,7 @@ on:
     branches: [main, "feat/**"]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   shared:
@@ -52,8 +53,8 @@ jobs:
       - name: Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev g++
-      - uses: android-actions/setup-android@v3
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev g++ libsecret-1-dev
+      - uses: android-actions/setup-android@v4
       - name: Analyze, test, build Linux desktop + Android APK
         working-directory: apps/homeops
         run: |
