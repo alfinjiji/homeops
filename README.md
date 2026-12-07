@@ -60,7 +60,7 @@ Current builds are debug-signed until a release keystore is configured (see `doc
 
 ### Updates
 
-Since 0.1.1 the app checks GitHub's latest release on startup and shows a banner (*“HomeOps vX.Y.Z is available”*) when one is newer than yours — tap **View release**, download the new `.deb`/APK, and install it over the old one (your server data, login and settings carry over). You can also check manually anytime under **Settings → Check for updates**. There is no silent auto-install: browsers/Android/local `.deb` files can't replace themselves without you (and `sudo apt`, for the deb).
+Since 0.1.1 the app checks GitHub's latest release on startup — **including on the login screen, before you log in** — and shows a banner (*“HomeOps vX.Y.Z is available”*) when one is newer than yours. Since 0.1.3 you can tap **Update now** right there: the app downloads the installer with a progress bar, verifies its checksum against the release's `sha256sums.txt`, installs it (Linux: via the standard `pkexec` password prompt; Android: via the system installer, which you confirm), and on Linux automatically restarts into the new version. Your server data, login session and settings all carry over. You can also check manually anytime under **Settings → Check for updates**, or install manually as above.
 
 ## Develop
 
