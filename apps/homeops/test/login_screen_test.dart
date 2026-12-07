@@ -4,6 +4,11 @@ import 'package:homeops/features/login_screen.dart';
 import 'package:homeops/src/api_client.dart';
 import 'package:homeops/src/update_check.dart';
 
+Future<void> _expandConnection(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('Edit server URL'));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   testWidgets('login screen lets the user set the server URL before login',
       (tester) async {
@@ -21,10 +26,16 @@ void main() {
     ));
     await tester.pump();
 
+    // Collapsed by default: URL field hidden, summary visible.
+    expect(find.widgetWithText(TextField, 'HomeOps server URL'), findsNothing);
+    expect(find.text('http://127.0.0.1:8080'), findsOneWidget);
+    await _expandConnection(tester);
+
     final field =
         find.widgetWithText(TextField, 'HomeOps server URL');
     expect(field, findsOneWidget);
     await tester.enterText(field, 'http://192.168.1.50:18080/');
+    await tester.ensureVisible(find.text('Save & reconnect'));
     await tester.tap(find.text('Save & reconnect'));
     await tester.pump();
     expect(savedUrl, 'http://192.168.1.50:18080');
@@ -44,8 +55,10 @@ void main() {
       ),
     ));
     await tester.pump();
+    await _expandConnection(tester);
     final field = find.widgetWithText(TextField, 'HomeOps server URL');
     await tester.enterText(field, 'not-a-url');
+    await tester.ensureVisible(find.text('Save & reconnect'));
     await tester.tap(find.text('Save & reconnect'));
     await tester.pump();
     expect(savedUrl, isNull);
@@ -90,5 +103,48 @@ void main() {
     await tester.tap(find.text('Update now').first);
     await tester.pumpAndSettle();
     expect(find.text('Update to v9.9.9?'), findsOneWidget);
+  });
+
+  testWidgets('info sheet explains how to connect', (tester) async {
+    final api = ApiClient(
+      baseUrl: 'http://127.0.0.1:8080',
+      tokenStore: MemoryTokenStore(),
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: LoginScreen(
+        api: api,
+        onLoggedIn: () {},
+        onBaseUrlChanged: (_) {},
+      ),
+    ));
+    await tester.pump();
+    await tester.ensureVisible(find.byTooltip('How to connect'));
+    await tester.tap(find.byTooltip('How to connect'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('How to connect to your HomeOps server'),
+        findsOneWidget);
+    expect(find.textContaining('Tailscale'), findsWidgets);
+    expect(find.textContaining('port-forward'), findsWidgets);
+  });
+
+  testWidgets('test connection reports reachability inline', (tester) async {
+    final api = ApiClient(
+      baseUrl: 'http://127.0.0.1:8080',
+      tokenStore: MemoryTokenStore(),
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: LoginScreen(
+        api: api,
+        onLoggedIn: () {},
+        onBaseUrlChanged: (_) {},
+        testConnection: (_) async => (true, 'Reachable — HomeOps 0.1.4'),
+      ),
+    ));
+    await tester.pump();
+    await _expandConnection(tester);
+    await tester.ensureVisible(find.text('Test connection'));
+    await tester.tap(find.text('Test connection'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Reachable — HomeOps 0.1.4'), findsOneWidget);
   });
 }
