@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:homeops/features/login_screen.dart';
 import 'package:homeops/src/api_client.dart';
+import 'package:homeops/src/update_check.dart';
 
 void main() {
   testWidgets('login screen lets the user set the server URL before login',
@@ -49,5 +50,45 @@ void main() {
     await tester.pump();
     expect(savedUrl, isNull);
     expect(find.textContaining('valid http(s)'), findsWidgets);
+  });
+
+  testWidgets('logged-out update banner shows and opens the update flow',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    final api = ApiClient(
+      baseUrl: 'http://127.0.0.1:8080',
+      tokenStore: MemoryTokenStore(),
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: LoginScreen(
+        api: api,
+        onLoggedIn: () {},
+        onBaseUrlChanged: (_) {},
+        appVersionOverride: '0.1.2',
+        updateCheck: (_) async => const UpdateInfo(
+          latestVersion: '9.9.9',
+          tag: 'v9.9.9',
+          htmlUrl: 'https://example.com/releases/v9.9.9',
+          assets: [
+            ReleaseAsset(
+                name: 'homeops_9.9.9-1_amd64.deb',
+                downloadUrl: 'https://example.com/homeops.deb',
+                sizeBytes: 8000000),
+          ],
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('v9.9.9 is available'), findsOneWidget);
+    expect(find.text('Update now'), findsWidgets);
+    await tester.ensureVisible(find.text('Update now').first);
+    await tester.tap(find.text('Update now').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Update to v9.9.9?'), findsOneWidget);
   });
 }

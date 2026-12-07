@@ -4,10 +4,10 @@ import 'package:flutter/services.dart';
 import '../src/api_client.dart';
 import '../src/models.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../src/theme.dart';
 import '../src/update_check.dart';
+import 'update_banner.dart';
 import '../src/widgets.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -227,25 +227,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           : 'You’re up to date ($current)');
       return;
     }
-    await showDialog<void>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: Text('HomeOps ${info!.tag} is available'),
-        content: Text('You have $current. Open the release page to install the update.'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context), child: const Text('Later')),
-          FilledButton(
-            onPressed: () {
-              launchUrl(Uri.parse(info!.htmlUrl),
-                  mode: LaunchMode.externalApplication);
-              Navigator.pop(context);
-            },
-            child: const Text('View release'),
-          ),
-        ],
-      ),
-    );
+    await showUpdateFlow(context, info);
   }
 
   void _snack(String msg) {

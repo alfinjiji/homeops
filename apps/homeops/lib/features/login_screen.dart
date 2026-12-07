@@ -1,17 +1,30 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'dart:async';
+
+import 'package:package_info_plus/package_info_plus.dart';
+
 import '../src/api_client.dart';
 import '../src/theme.dart';
+import '../src/update_check.dart';
+import 'update_banner.dart';
 
 class LoginScreen extends StatefulWidget {
   final ApiClient api;
   final VoidCallback onLoggedIn;
   final void Function(String newBaseUrl) onBaseUrlChanged;
+
+  /// Test overrides for the logged-out update check.
+  final Future<UpdateInfo?> Function(String currentVersion)? updateCheck;
+  final String? appVersionOverride;
+
   const LoginScreen({
     super.key,
     required this.api,
     required this.onLoggedIn,
     required this.onBaseUrlChanged,
+    this.updateCheck,
+    this.appVersionOverride,
   });
 
   @override
@@ -27,6 +40,35 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _inviteMode = false;
   bool _busy = false;
   String? _error;
+  UpdateInfo? _updateInfo;
+  String? _currentVersion;
+  bool _updateDismissed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_checkUpdates());
+  }
+
+  /// Logged-out update check (throttled 12h via the offline cache):
+  /// users stuck at the login screen still learn an update exists.
+  Future<void> _checkUpdates() async {
+    try {
+      final current = widget.appVersionOverride ??
+          (await PackageInfo.fromPlatform()).version;
+      final info = widget.updateCheck != null
+          ? await widget.updateCheck!(current)
+          : await checkForUpdateThrottled(current, cache: widget.api.cache);
+      if (mounted && info != null) {
+        setState(() {
+          _currentVersion = current;
+          _updateInfo = info;
+        });
+      }
+    } catch (_) {
+      // Best-effort; never block login.
+    }
+  }
 
   Future<void> _submit() async {
     setState(() {
@@ -76,6 +118,14 @@ class _LoginScreenState extends State<LoginScreen> {
                   onSave: widget.onBaseUrlChanged,
                 ),
                 const SizedBox(height: 24),
+                if (_updateInfo != null && !_updateDismissed) ...[
+                  UpdateBanner(
+                    info: _updateInfo!,
+                    currentVersion: _currentVersion,
+                    onDismiss: () => setState(() => _updateDismissed = true),
+                  ),
+                  const SizedBox(height: 16),
+                ],
                 SegmentedButton<bool>(
                   segments: const [
                     ButtonSegment(value: false, label: Text('Log in')),

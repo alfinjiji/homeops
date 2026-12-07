@@ -1,17 +1,96 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
+
+import 'cache_store.dart';
+
+bool get isLinuxPlatform => Platform.isLinux;
+bool get isAndroidPlatform => Platform.isAndroid;
+
+/// One downloadable file attached to a GitHub release.
+class ReleaseAsset {
+  final String name;
+  final String downloadUrl;
+  final int sizeBytes;
+  const ReleaseAsset({
+    required this.name,
+    required this.downloadUrl,
+    required this.sizeBytes,
+  });
+
+  factory ReleaseAsset.fromJson(Map<String, dynamic> j) => ReleaseAsset(
+        name: j['name']?.toString() ?? '',
+        downloadUrl: j['browser_download_url']?.toString() ?? '',
+        sizeBytes: (j['size'] as num?)?.toInt() ?? 0,
+      );
+}
 
 /// A newer GitHub release than the running build.
 class UpdateInfo {
   final String latestVersion; // without leading 'v', e.g. '0.1.1'
   final String tag; // e.g. 'v0.1.1'
   final String htmlUrl;
+  final String? body;
+  final List<ReleaseAsset> assets;
+
   const UpdateInfo({
     required this.latestVersion,
     required this.tag,
     required this.htmlUrl,
+    this.body,
+    this.assets = const [],
   });
+
+  /// The asset the in-app updater should download on this platform, if any:
+  /// the Linux `.deb` on Linux, the `.apk` on Android. Null elsewhere.
+  ReleaseAsset? assetForCurrentPlatform() {
+    if (isAndroidPlatform) {
+      for (final a in assets) {
+        if (a.name.toLowerCase().endsWith('.apk')) return a;
+      }
+    } else if (isLinuxPlatform) {
+      for (final a in assets) {
+        if (a.name.toLowerCase().endsWith('.deb')) return a;
+      }
+    }
+    return null;
+  }
+
+  ReleaseAsset? get sha256SumsAsset {
+    for (final a in assets) {
+      if (a.name == 'sha256sums.txt') return a;
+    }
+    return null;
+  }
+
+  Map<String, Object?> toJson() => {
+        'latestVersion': latestVersion,
+        'tag': tag,
+        'htmlUrl': htmlUrl,
+        'body': body,
+        'assets': assets
+            .map((a) => {
+                  'name': a.name,
+                  'downloadUrl': a.downloadUrl,
+                  'sizeBytes': a.sizeBytes,
+                })
+            .toList(),
+      };
+
+  factory UpdateInfo.fromJson(Map<String, dynamic> j) => UpdateInfo(
+        latestVersion: j['latestVersion'].toString(),
+        tag: j['tag'].toString(),
+        htmlUrl: j['htmlUrl'].toString(),
+        body: j['body'] as String?,
+        assets: (j['assets'] as List? ?? const [])
+            .map((e) => ReleaseAsset(
+                  name: (e as Map)['name'].toString(),
+                  downloadUrl: e['downloadUrl'].toString(),
+                  sizeBytes: (e['sizeBytes'] as num?)?.toInt() ?? 0,
+                ))
+            .toList(),
+      );
 }
 
 /// Compares dotted numeric versions ('0.1.0' < '0.1.1' < '0.2.0' < '1.0.0').
@@ -19,7 +98,8 @@ class UpdateInfo {
 /// components count as 0. Returns negative/0/positive like [Comparable].
 int compareVersions(String a, String b) {
   List<int> parts(String v) {
-    final core = v.trim().replaceFirst(RegExp(r'^v'), '').split('+').first.split('-').first;
+    final core =
+        v.trim().replaceFirst(RegExp(r'^v'), '').split('+').first.split('-').first;
     return core.split('.').map((p) => int.tryParse(p) ?? 0).toList();
   }
 
@@ -60,9 +140,45 @@ class UpdateChecker {
       if (tag.isEmpty || url.isEmpty) return null;
       final latest = tag.replaceFirst(RegExp(r'^v'), '');
       if (compareVersions(latest, currentVersion) <= 0) return null;
-      return UpdateInfo(latestVersion: latest, tag: tag, htmlUrl: url);
+      return UpdateInfo(
+        latestVersion: latest,
+        tag: tag,
+        htmlUrl: url,
+        body: j['body'] as String?,
+        assets: (j['assets'] as List? ?? const [])
+            .map((e) => ReleaseAsset.fromJson((e as Map).cast<String, dynamic>()))
+            .toList(),
+      );
     } catch (_) {
       return null;
     }
   }
+}
+
+/// Startup/login-screen check with a 12h throttle persisted in the offline
+/// cache ('update_check' key): repeated launches within the window reuse
+/// the cached verdict instead of spending GitHub API quota. Manual checks
+/// pass `force: true`.
+Future<UpdateInfo?> checkForUpdateThrottled(
+  String currentVersion, {
+  OfflineCache? cache,
+  bool force = false,
+  UpdateChecker? checker,
+}) async {
+  const maxAge = Duration(hours: 12);
+  if (cache != null && !force) {
+    final cached = await cache.read('update_check');
+    final data = cached?.data;
+    if (cached != null &&
+        data is Map &&
+        DateTime.now().toUtc().difference(cached.fetchedAt.toUtc()) < maxAge) {
+      final info = data['info'];
+      return info is Map
+          ? UpdateInfo.fromJson(info.cast<String, dynamic>())
+          : null;
+    }
+  }
+  final info = await (checker ?? UpdateChecker()).checkLatest(currentVersion);
+  await cache?.save('update_check', {'info': info?.toJson()});
+  return info;
 }
