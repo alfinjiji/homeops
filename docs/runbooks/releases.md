@@ -1,17 +1,61 @@
-# Release runbook (task 3.5)
+# Release runbook (task: Linux installer + automated version releases)
 
-## Linux desktop (built and packaged here)
+## How releases are published (automated on merge)
 
-Requires Linux build deps: `clang cmake ninja-build pkg-config libgtk-3-dev g++ libsecret-1-dev`
-(Debian/Ubuntu names; `libsecret-1-dev` is needed by flutter_secure_storage_linux). Then:
+Single source of truth: **`version:` in `apps/homeops/pubspec.yaml`**
+(`x.y.z+build`). The mapping is mechanical:
+
+| pubspec | git tag | Debian version |
+|---|---|---|
+| `0.1.0+1` | `v0.1.0` | `0.1.0-1` |
+
+Flow (`.github/workflows/release.yml`):
+
+1. A PR that should ship bumps `version:` in pubspec (see PR template checklist).
+2. Merging to `main` triggers the release workflow. Its *detect* job compares
+   the pubspec version with existing `v*` tags:
+   - tag already exists → no release (idempotent re-runs are safe);
+   - otherwise → release job builds (Linux bundle + APK), packages assets, and
+     creates the GitHub Release with generated notes.
+3. Assets on every release: `homeops_<ver>-<build>_amd64.deb`,
+   `homeops_<ver>_linux-x64.tar.gz`, `homeops_<ver>_android.apk`,
+   `sha256sums.txt`. The workflow is also manually dispatchable from `main`
+   (no-op when the current pubspec version is already tagged).
+
+To redo a release: delete the tag + release, then re-dispatch — or just bump
+the version in the next PR. Everyday PRs without a version bump publish nothing.
+
+## Installing the Linux client (.deb)
 
 ```bash
-infra/release/build-linux.sh            # -> dist/homeops-linux-x64.tar.gz (+ .sha256)
+sha256sum -c sha256sums.txt --ignore-missing   # optional integrity check
+sudo apt install ./homeops_0.1.0-1_amd64.deb   # resolves Depends from your repos
+homeops                                        # or launch from your app menu
 ```
 
-The bundle in `apps/homeops/build/linux/x64/release/bundle` is self-contained
-(run `./homeops` inside it). CI (`.github/workflows/ci.yml`, flutter job) runs
-the same build on every PR/push and uploads the bundle as a build artifact.
+- Installs to `/opt/homeops` with `/usr/bin/homeops` launcher, desktop entry
+  and icon. Removing: `sudo apt remove homeops` (your server-side data and
+  per-user app cache are untouched).
+- Upgrading: install a newer `.deb` over the old one (`apt install ./…` or
+  `dpkg -i`). The package is **unsigned** in 0.x: local-file installs work
+  fine; GPG apt-repository signing is a follow-up once a signing key exists.
+- Runtime deps declared in the package: `libgtk-3-0`, `libsecret-1-0`,
+  `libglib2.0-0`, `libstdc++6` (what the Flutter Linux bundle links), with
+  `zenity | kdialog` recommended for the file picker.
+
+## Building packages locally
+
+Requires Linux build deps: `clang cmake ninja-build pkg-config libgtk-3-dev g++ libsecret-1-dev`
+(Debian/Ubuntu names; `libsecret-1-dev` is needed by flutter_secure_storage_linux).
+
+```bash
+infra/release/build-linux.sh dist   # dist/homeops-linux-x64.tar.gz
+infra/release/build-deb.sh dist     # dist/homeops_<ver>-<build>_amd64.deb
+```
+
+Both scripts accept `BUNDLE_DIR=<existing bundle>` to package without
+rebuilding (used in CI and to test packaging logic with a dummy bundle).
+The `.deb` builder derives the version from pubspec unless `VERSION=` is set.
 
 ## Android (APK)
 
@@ -51,11 +95,8 @@ These were **not** compiled during development (no Windows/macOS machines in
 the dev environment); treat the first build on each OS as a smoke test
 (icons, window behaviour, notifications permission prompts).
 
-## Upgrading a client
+## Server upgrades
 
-- Desktop: replace the bundle directory with the new tarball's contents
-  (user data lives server-side; the local cache/token store is per-OS app data
-  and survives a bundle swap in the same install location).
-- Android: install the new signed APK over the old one (same signing key).
-- Server: `docker compose pull/build && docker compose up -d` — see
-  `docs/runbooks/backup-restore.md` for the pre-upgrade dump step.
+See `docs/runbooks/backup-restore.md` (dump first, then rebuild/recreate).
+Client and server versions are independent: the client talks to any
+compatible API; bump only the client pubspec version to cut a client release.

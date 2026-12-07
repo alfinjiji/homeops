@@ -46,4 +46,6 @@ flutter run -d linux   # desktop dev; point it at your server in Settings
 
 ## Status
 
-All three phases are implemented: Phase 1 bills/grocery/reminders/notes, Phase 2 Docker server panel (socket-proxy), and Phase 3 grocery batches, barcode scan, bill trends/receipts, email reminders and release packaging. See the GitHub issues on the HomeOps project board for per-task acceptance history.
+All three phases are implemented: Phase 1 bills/grocery/reminders/notes, Phase 2 Docker server panel (socket-proxy), and Phase 3 grocery batches, barcode scan, bill trends/receipts, email reminders and release packaging.
+
+**Releases:** merging a PR to `main` that bumps `version:` in `apps/homeops/pubspec.yaml` automatically tags and publishes a GitHub Release with a Linux `.deb` installer (`sudo apt install ./homeops_<ver>-<build>_amd64.deb`), tarball and APK — see `docs/runbooks/releases.md`. See the GitHub issues on the HomeOps project board for per-task acceptance history.

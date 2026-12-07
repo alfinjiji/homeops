@@ -1,0 +1,103 @@
+name: Release
+
+# Automated version publishing (principal-engineer release design):
+# - Single version source of truth: apps/homeops/pubspec.yaml (`x.y.z+build`).
+# - PRs that should ship bump that version; merging to main then cuts the
+#   release automatically: tag vX.Y.Z + GitHub Release with .deb, tarball,
+#   APK and sha256sums.txt. No bump vs. the latest tag = no release.
+# - workflow_dispatch re-runs detection on main (no-op if already tagged).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      release_needed: ${{ steps.detect.outputs.release_needed }}
+      version: ${{ steps.detect.outputs.version }}
+      tag: ${{ steps.detect.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: detect
+        run: |
+          VERSION_RAW=$(grep '^version:' apps/homeops/pubspec.yaml | head -1 | sed 's/^version:[[:space:]]*//' | tr -d '\r' | tr -d ' ')
+          UPSTREAM="${VERSION_RAW%%+*}"
+          TAG="v${UPSTREAM}"
+          LATEST=$(git tag --list 'v*' --sort=-v:refname | head -1 || true)
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "tag ${TAG} already exists (latest: ${LATEST:-none}); no release"
+            echo "release_needed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "pubspec ${VERSION_RAW} -> tag ${TAG} (latest: ${LATEST:-none}); releasing"
+            echo "release_needed=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=${VERSION_RAW}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: detect
+    if: needs.detect.outputs.release_needed == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: homeops-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev g++ libsecret-1-dev
+      - uses: android-actions/setup-android@v4
+      - name: Build Linux + APK
+        working-directory: apps/homeops
+        run: |
+          flutter pub get
+          flutter build linux --release
+          flutter build apk --release
+      - name: Package tarball + .deb
+        env:
+          BUNDLE_DIR: ${{ github.workspace }}/apps/homeops/build/linux/x64/release/bundle
+        run: |
+          infra/release/build-linux.sh dist
+          infra/release/build-deb.sh dist
+      - name: Assemble release assets + checksums
+        env:
+          VERSION: ${{ needs.detect.outputs.version }}
+          UPSTREAM: ${{ needs.detect.outputs.tag }}
+        run: |
+          UPSTREAM="${UPSTREAM#v}"
+          mkdir -p release-assets
+          cp dist/homeops_*.deb release-assets/
+          cp dist/homeops-linux-x64.tar.gz "release-assets/homeops_${UPSTREAM}_linux-x64.tar.gz"
+          cp apps/homeops/build/app/outputs/flutter-apk/app-release.apk "release-assets/homeops_${UPSTREAM}_android.apk"
+          cd release-assets && sha256sum homeops_* > sha256sums.txt && ls -la
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.detect.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release $TAG already exists; uploading assets"
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "HomeOps $TAG" \
+              --generate-notes
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-${{ needs.detect.outputs.tag }}
+          path: release-assets/
+          if-no-files-found: warn

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=HomeOps
+Comment=Home server, bills, reminders, notes and grocery stock
+Exec=/usr/bin/homeops %U
+Icon=homeops
+Terminal=false
+Categories=Utility;Office;
+StartupNotify=true
+StartupWMClass=app.homeops.homeops
