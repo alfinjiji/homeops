@@ -3,7 +3,11 @@ import 'package:flutter/services.dart';
 
 import '../src/api_client.dart';
 import '../src/models.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
+
 import '../src/theme.dart';
+import '../src/update_check.dart';
 import '../src/widgets.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -175,6 +179,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
         ),
+        const SectionLabel('App updates'),
+        Card(
+          child: ListTile(
+            title: const Text('Check for updates'),
+            subtitle: const Text(
+                'Looks up the latest HomeOps release on GitHub. The app also checks automatically on startup.'),
+            trailing: TextButton(
+              onPressed: _checkUpdatesManual,
+              child: const Text('Check now'),
+            ),
+          ),
+        ),
         const SectionLabel('Session'),
         Card(
           child: ListTile(
@@ -192,6 +208,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
           style: TextStyle(color: kText3, fontSize: 13),
         ),
       ],
+    );
+  }
+
+  Future<void> _checkUpdatesManual() async {
+    String current = '';
+    UpdateInfo? info;
+    try {
+      current = (await PackageInfo.fromPlatform()).version;
+      info = await UpdateChecker().checkLatest(current);
+    } catch (_) {
+      info = null;
+    }
+    if (!mounted) return;
+    if (info == null) {
+      _snack(current.isEmpty
+          ? 'Could not check for updates (offline?)'
+          : 'You’re up to date ($current)');
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text('HomeOps ${info!.tag} is available'),
+        content: Text('You have $current. Open the release page to install the update.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context), child: const Text('Later')),
+          FilledButton(
+            onPressed: () {
+              launchUrl(Uri.parse(info!.htmlUrl),
+                  mode: LaunchMode.externalApplication);
+              Navigator.pop(context);
+            },
+            child: const Text('View release'),
+          ),
+        ],
+      ),
     );
   }
 
