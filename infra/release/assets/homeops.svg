@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="HomeOps">
+  <rect width="512" height="512" rx="96" fill="#111827"/>
+  <path d="M256 108 92 246h44v162h112V298h32v110h112V246h44z" fill="#f9fafb"/>
+  <rect x="232" y="322" width="48" height="86" rx="6" fill="#2dd4bf"/>
+  <circle cx="256" cy="196" r="26" fill="#111827"/>
+</svg>
