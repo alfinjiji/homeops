@@ -6,7 +6,13 @@ import '../src/theme.dart';
 class LoginScreen extends StatefulWidget {
   final ApiClient api;
   final VoidCallback onLoggedIn;
-  const LoginScreen({super.key, required this.api, required this.onLoggedIn});
+  final void Function(String newBaseUrl) onBaseUrlChanged;
+  const LoginScreen({
+    super.key,
+    required this.api,
+    required this.onLoggedIn,
+    required this.onBaseUrlChanged,
+  });
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -64,10 +70,10 @@ class _LoginScreenState extends State<LoginScreen> {
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 26, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 4),
-                Text(
-                  'Server: ${widget.api.baseUrl}',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: kText3, fontSize: 13),
+                _ServerUrlField(
+                  key: ValueKey(widget.api.baseUrl),
+                  initialUrl: widget.api.baseUrl,
+                  onSave: widget.onBaseUrlChanged,
                 ),
                 const SizedBox(height: 24),
                 SegmentedButton<bool>(
@@ -136,6 +142,67 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Editable HomeOps server URL shown before login — a phone's default
+/// `127.0.0.1:8080` points at itself, so the LAN/VPN address of the server
+/// must be settable here, not only in Settings after login.
+class _ServerUrlField extends StatefulWidget {
+  final String initialUrl;
+  final void Function(String newBaseUrl) onSave;
+  const _ServerUrlField({super.key, required this.initialUrl, required this.onSave});
+
+  @override
+  State<_ServerUrlField> createState() => _ServerUrlFieldState();
+}
+
+class _ServerUrlFieldState extends State<_ServerUrlField> {
+  late final TextEditingController _urlCtrl =
+      TextEditingController(text: widget.initialUrl);
+
+  @override
+  void dispose() {
+    _urlCtrl.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final url = _urlCtrl.text.trim().replaceAll(RegExp(r'/$'), '');
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Enter a valid http(s) server URL')));
+      return;
+    }
+    widget.onSave(url);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          controller: _urlCtrl,
+          decoration: const InputDecoration(
+            labelText: 'HomeOps server URL',
+            hintText: 'http://192.168.1.50:8080',
+            helperText: 'LAN or VPN address of your HomeOps server',
+          ),
+          keyboardType: TextInputType.url,
+          onSubmitted: (_) => _save(),
+        ),
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerRight,
+          child: OutlinedButton.icon(
+            onPressed: _save,
+            icon: const Icon(Icons.link),
+            label: const Text('Save & reconnect'),
+          ),
+        ),
+      ],
     );
   }
 }
