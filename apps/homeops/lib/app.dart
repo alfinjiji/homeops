@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import 'features/bills_screen.dart';
 import 'features/dashboard_screen.dart';
@@ -11,6 +10,7 @@ import 'features/reminders_screen.dart';
 import 'features/server_screen.dart';
 import 'features/settings_screen.dart';
 import 'features/shopping_screen.dart';
+import 'features/update_banner.dart';
 import 'src/api_client.dart';
 import 'src/cache_store.dart';
 import 'src/local_notifications.dart';
@@ -161,8 +161,9 @@ class _AppShellState extends State<AppShell> {
     try {
       final current = widget.appVersionOverride ??
           (await PackageInfo.fromPlatform()).version;
-      final check = widget.updateCheck ?? UpdateChecker().checkLatest;
-      final info = await check(current);
+      final info = widget.updateCheck != null
+          ? await widget.updateCheck!(current)
+          : await checkForUpdateThrottled(current, cache: widget.api.cache);
       if (mounted && info != null) {
         setState(() {
           _currentVersion = current;
@@ -172,44 +173,6 @@ class _AppShellState extends State<AppShell> {
     } catch (_) {
       // Update-check is best-effort; never block or error the app.
     }
-  }
-
-  Widget _updateBanner() {
-    final info = _updateInfo!;
-    return Container(
-      width: double.infinity,
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
-      child: Row(
-        children: [
-          const Icon(Icons.system_update_outlined),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('HomeOps ${info.tag} is available',
-                    style: const TextStyle(fontWeight: FontWeight.w600)),
-                Text(
-                  'You have ${_currentVersion ?? ''}. View the release to install the update.',
-                  style: const TextStyle(fontSize: 13),
-                ),
-              ],
-            ),
-          ),
-          TextButton(
-            onPressed: () =>
-                launchUrl(Uri.parse(info.htmlUrl), mode: LaunchMode.externalApplication),
-            child: const Text('View release'),
-          ),
-          IconButton(
-            icon: const Icon(Icons.close),
-            tooltip: 'Dismiss',
-            onPressed: () => setState(() => _updateDismissed = true),
-          ),
-        ],
-      ),
-    );
   }
 
   Future<void> _loadBadge() async {
@@ -325,7 +288,12 @@ class _AppShellState extends State<AppShell> {
                 )
               : const SizedBox.shrink(),
         ),
-        if (_updateInfo != null && !_updateDismissed) _updateBanner(),
+        if (_updateInfo != null && !_updateDismissed)
+          UpdateBanner(
+            info: _updateInfo!,
+            currentVersion: _currentVersion,
+            onDismiss: () => setState(() => _updateDismissed = true),
+          ),
         Expanded(child: _body(_screen)),
       ],
     );

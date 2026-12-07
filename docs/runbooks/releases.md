@@ -39,11 +39,19 @@ homeops                                        # or launch from your app menu
 - Upgrading: install a newer `.deb` over the old one (`apt install ./…` or
   `dpkg -i`). The package is **unsigned** in 0.x: local-file installs work
   fine; GPG apt-repository signing is a follow-up once a signing key exists.
-- Since 0.1.1 the app itself checks GitHub's latest release on startup and
-  shows a non-blocking banner when a newer version exists (with a
-  release-page link); installation stays manual (`apt install` the new
-  `.deb`). Settings → *Check for updates* runs the same check on demand.
-  There is no silent self-update for local-file installs.
+- Update flow (since 0.1.1 notify; since 0.1.3 in-app install): the app checks
+  GitHub's latest release on startup **and on the login screen when logged
+  out** (throttled to one check per 12 h, cached), and shows an
+  *Update available* banner. **Update now** downloads the platform asset
+  with progress, verifies it against the release's `sha256sums.txt`, then:
+  Linux — installs via `pkexec apt-get install -y <deb>` (graphical sudo
+  prompt) and automatically relaunches into the new version (session/token
+  in the OS keyring survives); Android — hands the APK to the system
+  installer (user confirms; the app cannot restart itself across an
+  install). Settings → *Check for updates* forces a fresh check.
+  Opt-out note: the check only talks to `api.github.com` for this repo's
+  latest release and sends no identifying data beyond the standard
+  GitHub request.
 - Runtime deps declared in the package: `libgtk-3-0`, `libsecret-1-0`,
   `libglib2.0-0`, `libstdc++6` (what the Flutter Linux bundle links), with
   `zenity | kdialog` recommended for the file picker.
