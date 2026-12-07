@@ -20,12 +20,17 @@ if (hasKeystore) {
 
 android {
     namespace = "app.homeops.homeops"
-    compileSdk = flutter.compileSdkVersion
+    // flutter_local_notifications requires compileSdk >= 37 (its AAR metadata
+    // check fails the release build otherwise). targetSdk stays at Flutter's.
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // Required by flutter_local_notifications (scheduled notifications
+        // use java.time APIs backported via desugaring).
+        isCoreLibraryDesugaringEnabled = true
     }
 
     defaultConfig {
@@ -61,6 +66,10 @@ android {
             signingConfig = signingConfigs.getByName(if (hasKeystore) "release" else "debug")
         }
     }
+}
+
+dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }
 
 kotlin {
