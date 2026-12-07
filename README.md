@@ -4,6 +4,8 @@ Self-hosted household app: manage your home server, bills (electricity, waste, i
 
 Full architecture, requirements and phased task plan: [`docs/plans/homeops.md`](docs/plans/homeops.md) · readable rendering: [`docs/plans/homeops-plan.html`](docs/plans/homeops-plan.html) · clickable UI prototype: [`design/homeops.html`](design/homeops.html)
 
+**New to HomeOps?** Follow the [step-by-step setup guide](docs/setup-guide.md): server install → creating the **first admin login** → installing the app and pointing it at your server → inviting household members → password recovery.
+
 ## Stack
 
 | Layer | Choice |
@@ -32,7 +34,7 @@ Backups: see [`docs/runbooks/backup-restore.md`](docs/runbooks/backup-restore.md
 
 ## Install the client app
 
-Get the latest build from [GitHub Releases](https://github.com/alfinjiji/homeops/releases/latest) (or `gh release download -D /tmp/homeops-release`), verify it with the included `sha256sums.txt` (`sha256sum -c sha256sums.txt`), then install for your platform. Clients connect to your server over LAN/VPN — set the server URL under **Settings** on first launch.
+Get the latest build from [GitHub Releases](https://github.com/alfinjiji/homeops/releases/latest) (or `gh release download -D /tmp/homeops-release`), verify it with the included `sha256sums.txt` (`sha256sum -c sha256sums.txt`), then install for your platform. Clients connect to your server over LAN/VPN — enter its address in the **Server URL** field on the login screen before your first login (see the [setup guide](docs/setup-guide.md)).
 
 ### Linux (.deb installer, recommended)
 

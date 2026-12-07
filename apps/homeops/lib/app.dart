@@ -59,9 +59,13 @@ class _HomeOpsRootState extends State<HomeOpsRoot> {
 
   Future<void> _onBaseUrlChanged(String url) async {
     await _cache.save('settings', {'api_base_url': url});
+    final client = ApiClient(baseUrl: url, cache: _cache);
+    // Tokens belong to the previous server; drop them so the login screen
+    // (not an error shell) is what the user lands on.
+    await client.tokens.clear();
     if (!mounted) return;
     setState(() {
-      _api = ApiClient(baseUrl: url, cache: _cache);
+      _api = client;
       _session = _api!.restoreSession();
     });
   }
@@ -87,6 +91,7 @@ class _HomeOpsRootState extends State<HomeOpsRoot> {
             return LoginScreen(
               api: api,
               onLoggedIn: () => setState(() => _session = Future.value(true)),
+              onBaseUrlChanged: _onBaseUrlChanged,
             );
           }
           return AppShell(

@@ -335,5 +335,32 @@ void main() {
       expect(dash.$2['counts'], isA<Map>());
       expect(dash.$2['counts']['open_reminders'], greaterThan(0));
     });
+
+    test('operator resetPassword: old password dies, sessions revoked', () async {
+      final svc = AuthService(
+          db,
+          Config(
+            databaseUrl: dbUrl!,
+            jwtSecret: 'integration-test-secret-0123456789',
+            migrationsDir: 'migrations',
+          ));
+      expect(await svc.resetPassword('nobody@home.test', 'whatever-123'), isFalse);
+      expect(await svc.resetPassword('admin@home.test', 'brand-new-password-2'), isTrue);
+
+      final oldLogin = await call('POST', '/auth/login', body: {
+        'email': 'admin@home.test',
+        'password': 'admin-password-1',
+      });
+      expect(oldLogin.$1, 401);
+      final newLogin = await call('POST', '/auth/login', body: {
+        'email': 'admin@home.test',
+        'password': 'brand-new-password-2',
+      });
+      expect(newLogin.$1, 200, reason: newLogin.$2.toString());
+      // Refresh token issued before the reset must be dead (sessions revoked).
+      final stale = await call('POST', '/auth/refresh',
+          body: {'refresh_token': adminRefresh});
+      expect(stale.$1, 401);
+    });
   });
 }

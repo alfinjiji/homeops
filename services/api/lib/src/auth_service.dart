@@ -215,6 +215,27 @@ class AuthService {
     return _issueSession(user, _uuidFromSeed(randomToken(16)), null);
   }
 
+  /// Operator password reset (CLI only — there is intentionally no in-app
+  /// reset flow). Revokes all of the user's sessions so old refresh tokens
+  /// die with the old password. Returns false when the email is unknown.
+  Future<bool> resetPassword(String email, String newPassword) async {
+    if (newPassword.length < 8) {
+      throw ApiException.unprocessable('password must be at least 8 characters');
+    }
+    final user = await db.queryOne(
+        'SELECT id FROM users WHERE email=@e', {'e': email.trim()});
+    if (user == null) return false;
+    final uid = user['id'].toString();
+    await db.transaction<void>((tx) async {
+      await tx.execute('UPDATE users SET password_hash=@p WHERE id=@u',
+          {'p': hashPassword(newPassword), 'u': uid});
+      await tx.execute(
+          'UPDATE sessions SET revoked_at=now() WHERE user_id=@u AND revoked_at IS NULL',
+          {'u': uid});
+    });
+    return true;
+  }
+
   /// First-run bootstrap: creates household + admin when no users exist.
   /// Returns true when a bootstrap happened. Called by bin/server.dart and
   /// bin/bootstrap_admin.dart.
