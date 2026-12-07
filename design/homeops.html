@@ -11,6 +11,7 @@ Confirmed: household-shared, bills/grocery first, fixed+variable bills, grocery 
  in-app+local+Telegram reminders (Telegram shown as linked state only), sample currency ₹.
 [PLACEHOLDER]s: real currency/timezone defaults, Telegram bot username, provider names, membership names, dates.
 Out of scope: Server screen (Phase 2), barcode/batches/trends/email (Phase 3), real auth/networking.
+Phone frame: fixed height with internally scrolling content; bottom nav is pinned to the frame bottom in every state (normal/empty/loading/error/offline), matching Scaffold.bottomNavigationBar in the real app.
 -->
 <!doctype html>
 <html lang="en">
@@ -55,6 +56,7 @@ svg{flex:none}
 .frame{background:var(--surface);border:1px solid var(--border-strong);border-radius:28px;box-shadow:var(--shadow);overflow:hidden;width:390px;max-width:100%;transition:width .2s ease}
 .frame.desktop{width:min(1120px,100%);border-radius:var(--radius-lg)}
 .app{display:flex;flex-direction:column;min-height:640px}
+.frame.phone .app{height:640px}
 .frame.desktop .app{display:grid;grid-template-columns:250px 1fr;min-height:720px}
 .sidebar{display:none}
 .frame.desktop .sidebar{display:flex;flex-direction:column;gap:4px;background:var(--bg-subtle);border-right:1px solid var(--border);padding:16px}
@@ -67,15 +69,15 @@ svg{flex:none}
 .sidebar .spacer{flex:1}
 .userchip{display:flex;gap:10px;align-items:center;padding:10px 12px;border-top:1px solid var(--border);font-size:13px;color:var(--text-2)}
 .avatar{width:32px;height:32px;border-radius:50%;background:var(--accent);color:var(--on-accent);display:flex;align-items:center;justify-content:center;font-weight:600;font-size:13px}
-.main{display:flex;flex-direction:column;min-width:0}
+.main{display:flex;flex-direction:column;min-width:0;flex:1;min-height:0}
 .topbar{display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--border)}
 .topbar .appname{font-weight:600;font-size:15px}
 .topbar .icons{margin-left:auto;display:flex;gap:4px}
 .iconbtn{width:44px;height:44px;border-radius:var(--radius-sm);display:flex;align-items:center;justify-content:center;position:relative;color:var(--text-2)}
 .iconbtn:hover{background:var(--surface-muted)}
 .dot{position:absolute;top:6px;right:6px;min-width:18px;height:18px;border-radius:var(--radius-pill);background:var(--danger);color:#fff;font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center;padding:0 5px}
-.content{padding:16px;flex:1}
-.bottomnav{display:flex;border-top:1px solid var(--border);background:var(--surface)}
+.content{padding:16px;flex:1;min-height:0;overflow-y:auto}
+.bottomnav{display:flex;border-top:1px solid var(--border);background:var(--surface);flex:none}
 .bottomnav .navitem{flex-direction:column;justify-content:center;gap:2px;font-size:11px;border-radius:0;padding:6px 2px}
 .bottomnav .navitem.active{background:var(--surface-muted)}
 .bottomnav .badge{position:absolute}

@@ -39,6 +39,11 @@ homeops                                        # or launch from your app menu
 - Upgrading: install a newer `.deb` over the old one (`apt install ./…` or
   `dpkg -i`). The package is **unsigned** in 0.x: local-file installs work
   fine; GPG apt-repository signing is a follow-up once a signing key exists.
+- Since 0.1.1 the app itself checks GitHub's latest release on startup and
+  shows a non-blocking banner when a newer version exists (with a
+  release-page link); installation stays manual (`apt install` the new
+  `.deb`). Settings → *Check for updates* runs the same check on demand.
+  There is no silent self-update for local-file installs.
 - Runtime deps declared in the package: `libgtk-3-0`, `libsecret-1-0`,
   `libglib2.0-0`, `libstdc++6` (what the Flutter Linux bundle links), with
   `zenity | kdialog` recommended for the file picker.

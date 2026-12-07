@@ -4,14 +4,17 @@ import 'package:homeops/app.dart';
 import 'package:homeops/src/api_client.dart';
 import 'package:homeops/src/local_notifications.dart';
 import 'package:homeops/src/models.dart';
+import 'package:homeops/src/update_check.dart';
 
 class FakeApiClient extends ApiClient {
   final bool empty;
-  FakeApiClient({this.empty = false})
+  final bool broken;
+  FakeApiClient({this.empty = false, this.broken = false})
       : super(baseUrl: 'http://test', tokenStore: MemoryTokenStore());
 
   @override
   Future<Dashboard> getDashboard() async {
+    if (broken) throw const ApiNetworkException('offline');
     if (empty) {
       return const Dashboard(
           counts: {}, upcomingBills: [], recentPayments: []);
@@ -128,13 +131,19 @@ class FakeApiClient extends ApiClient {
       ];
 }
 
-Widget _shell(FakeApiClient api) {
+Widget _shell(
+  FakeApiClient api, {
+  Future<UpdateInfo?> Function(String currentVersion)? updateCheck,
+  String version = '0.1.0',
+}) {
   return MaterialApp(
     home: AppShell(
       api: api,
       notifications: LocalNotifications(),
       onLogout: () {},
       onBaseUrlChanged: (_) {},
+      updateCheck: updateCheck ?? (_) async => null,
+      appVersionOverride: version,
     ),
   );
 }
@@ -197,5 +206,35 @@ void main() {
     await tester.pumpWidget(_shell(FakeApiClient(empty: true)));
     await tester.pumpAndSettle();
     expect(find.text('Nothing needs attention'), findsOneWidget);
+    // Bottom nav stays pinned to the screen bottom in the empty state.
+    final nav = find.byType(NavigationBar);
+    expect(nav, findsOneWidget);
+    expect(tester.getBottomLeft(nav).dy, closeTo(844, 1));
+  });
+
+  testWidgets('error state keeps the bottom nav pinned at the bottom', (tester) async {
+    _phoneSurface(tester);
+    await tester.pumpWidget(_shell(FakeApiClient(broken: true)));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Check the VPN'), findsWidgets);
+    final nav = find.byType(NavigationBar);
+    expect(nav, findsOneWidget);
+    expect(tester.getBottomLeft(nav).dy, closeTo(844, 1));
+  });
+
+  testWidgets('update banner appears when a newer release exists', (tester) async {
+    _phoneSurface(tester);
+    await tester.pumpWidget(_shell(
+      FakeApiClient(),
+      version: '0.1.0',
+      updateCheck: (_) async => const UpdateInfo(
+        latestVersion: '9.9.9',
+        tag: 'v9.9.9',
+        htmlUrl: 'https://example.com/releases/v9.9.9',
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('v9.9.9 is available'), findsOneWidget);
+    expect(find.text('View release'), findsOneWidget);
   });
 }

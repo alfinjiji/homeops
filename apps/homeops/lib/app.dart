@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'features/bills_screen.dart';
 import 'features/dashboard_screen.dart';
@@ -14,6 +16,7 @@ import 'src/cache_store.dart';
 import 'src/local_notifications.dart';
 import 'src/nav.dart';
 import 'src/theme.dart';
+import 'src/update_check.dart';
 
 const _defaultBaseUrl = String.fromEnvironment(
   'API_BASE_URL',
@@ -103,12 +106,20 @@ class AppShell extends StatefulWidget {
   final LocalNotifications notifications;
   final VoidCallback onLogout;
   final void Function(String newBaseUrl) onBaseUrlChanged;
+
+  /// Test overrides for the startup update check; null = real checker +
+  /// PackageInfo version.
+  final Future<UpdateInfo?> Function(String currentVersion)? updateCheck;
+  final String? appVersionOverride;
+
   const AppShell({
     super.key,
     required this.api,
     required this.notifications,
     required this.onLogout,
     required this.onBaseUrlChanged,
+    this.updateCheck,
+    this.appVersionOverride,
   });
 
   @override
@@ -119,6 +130,9 @@ class _AppShellState extends State<AppShell> {
   AppScreen _screen = AppScreen.dashboard;
   String? _selectedBillId;
   int _reminderBadge = 0;
+  UpdateInfo? _updateInfo;
+  String? _currentVersion;
+  bool _updateDismissed = false;
 
   static const _railScreens = [
     AppScreen.dashboard,
@@ -135,6 +149,62 @@ class _AppShellState extends State<AppShell> {
   void initState() {
     super.initState();
     _loadBadge();
+    _checkForUpdates();
+  }
+
+  Future<void> _checkForUpdates() async {
+    try {
+      final current = widget.appVersionOverride ??
+          (await PackageInfo.fromPlatform()).version;
+      final check = widget.updateCheck ?? UpdateChecker().checkLatest;
+      final info = await check(current);
+      if (mounted && info != null) {
+        setState(() {
+          _currentVersion = current;
+          _updateInfo = info;
+        });
+      }
+    } catch (_) {
+      // Update-check is best-effort; never block or error the app.
+    }
+  }
+
+  Widget _updateBanner() {
+    final info = _updateInfo!;
+    return Container(
+      width: double.infinity,
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
+      child: Row(
+        children: [
+          const Icon(Icons.system_update_outlined),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('HomeOps ${info.tag} is available',
+                    style: const TextStyle(fontWeight: FontWeight.w600)),
+                Text(
+                  'You have ${_currentVersion ?? ''}. View the release to install the update.',
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ],
+            ),
+          ),
+          TextButton(
+            onPressed: () =>
+                launchUrl(Uri.parse(info.htmlUrl), mode: LaunchMode.externalApplication),
+            child: const Text('View release'),
+          ),
+          IconButton(
+            icon: const Icon(Icons.close),
+            tooltip: 'Dismiss',
+            onPressed: () => setState(() => _updateDismissed = true),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _loadBadge() async {
@@ -250,6 +320,7 @@ class _AppShellState extends State<AppShell> {
                 )
               : const SizedBox.shrink(),
         ),
+        if (_updateInfo != null && !_updateDismissed) _updateBanner(),
         Expanded(child: _body(_screen)),
       ],
     );
