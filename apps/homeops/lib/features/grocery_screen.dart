@@ -27,7 +27,11 @@ class _GroceryScreenState extends State<GroceryScreen> {
     _future = widget.api.getGrocery();
   }
 
-  void _reload() => setState(() => _future = widget.api.getGrocery());
+  void _reload() {
+    setState(() {
+      _future = widget.api.getGrocery();
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -186,32 +190,59 @@ class _GroceryScreenState extends State<GroceryScreen> {
   }
 
   Future<void> _adjustDialog(GroceryItem item) async {
-    final result = await showModalBottomSheet<Map<String, Object?>>(
-      context: context,
-      isScrollControlled: true,
-      builder: (_) => _AdjustSheet(item: item),
+    final res = await showAppModal<AdjustResult>(
+      context,
+      (_) => _AdjustSheet(
+        item: item,
+        onSave: (m) => widget.api.adjustStock(
+          item.id,
+          m['delta'] as double,
+          m['kind'] as String,
+          note: m['note'] as String?,
+          batchId: m['batch_id'] as String?,
+          expiryDate:
+              m['expiry_date'] is DateTime ? m['expiry_date'] as DateTime : null,
+        ),
+      ),
     );
-    if (result == null || !mounted) return;
-    final delta = result['delta'] as double;
-    final kind = result['kind'] as String;
+    if (res == null || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(res.queued
+          ? 'Saved offline — will sync when the server is reachable.'
+          : 'Stock updated'),
+    ));
+    _reload();
+  }
+
+  Future<void> _removeItem(GroceryItem item) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text('Remove ${item.name}?'),
+        content: const Text(
+            'The item will be removed from your stock lists. Its movement history is kept on the server, and you can re-add the same name later.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Remove')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
     try {
-      final res = await widget.api.adjustStock(item.id, delta, kind,
-          note: result['note'] as String?,
-          batchId: result['batch_id'] as String?,
-          expiryDate: result['expiry_date'] is DateTime
-              ? result['expiry_date'] as DateTime
-              : null);
+      await widget.api.archiveGrocery(item.id);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(res.queued
-            ? 'Saved offline — will sync when the server is reachable.'
-            : 'Stock updated'),
-      ));
+      Navigator.of(context).pop(); // close the detail sheet
       _reload();
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('${item.name} removed')));
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Could not update stock: $e')));
+            .showSnackBar(SnackBar(content: Text('Could not remove item: $e')));
       }
     }
   }
@@ -224,10 +255,9 @@ class _GroceryScreenState extends State<GroceryScreen> {
       movements = null;
     }
     if (!mounted) return;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (_) => Padding(
+    await showAppModal<void>(
+      context,
+      (_) => Padding(
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -276,6 +306,13 @@ class _GroceryScreenState extends State<GroceryScreen> {
             const SizedBox(height: 16),
             Row(
               children: [
+                TextButton(
+                  onPressed: () => _removeItem(item),
+                  style: TextButton.styleFrom(
+                      foregroundColor: Theme.of(context).colorScheme.error),
+                  child: const Text('Remove'),
+                ),
+                const SizedBox(width: 8),
                 Expanded(
                   child: OutlinedButton(
                       onPressed: () => Navigator.pop(context), child: const Text('Close')),
@@ -308,26 +345,21 @@ class _GroceryScreenState extends State<GroceryScreen> {
 
   Future<void> _addItemDialog({String? initialName}) async {
     if (!mounted) return;
-    final form = await showDialog<Map<String, Object?>>(
+    final ok = await showDialog<bool>(
       context: context,
-      builder: (_) => _GroceryFormDialog(initialName: initialName),
+      builder: (_) => _GroceryFormDialog(
+        initialName: initialName,
+        onSubmit: (form) => widget.api.createGrocery(form),
+      ),
     );
-    if (form == null || !mounted) return;
-    try {
-      await widget.api.createGrocery(form);
-      _reload();
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Could not add item: $e')));
-      }
-    }
+    if (ok == true && mounted) _reload();
   }
 }
 
 class _AdjustSheet extends StatefulWidget {
   final GroceryItem item;
-  const _AdjustSheet({required this.item});
+  final Future<AdjustResult> Function(Map<String, Object?> change) onSave;
+  const _AdjustSheet({required this.item, required this.onSave});
 
   @override
   State<_AdjustSheet> createState() => _AdjustSheetState();
@@ -338,7 +370,38 @@ class _AdjustSheetState extends State<_AdjustSheet> {
   double _qty = 1;
   String? _batchId;
   DateTime? _expiryDate;
+  bool _busy = false;
+  String? _error;
   final _note = TextEditingController();
+
+  Future<void> _submit() async {
+    final delta = _kind == 'adjust' ? _qty : _signedDelta;
+    if (_kind == 'adjust' && _note.text.trim().isEmpty) {
+      setState(() => _error = 'Adjust needs a reason');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final result = await widget.onSave(<String, Object?>{
+        'delta': delta,
+        'kind': _kind,
+        if (_note.text.trim().isNotEmpty) 'note': _note.text.trim(),
+        if (_batchId != null) 'batch_id': _batchId,
+        if (_expiryDate != null) 'expiry_date': _expiryDate,
+      });
+      if (mounted) Navigator.pop(context, result);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = e is ApiException ? e.message : e.toString();
+        });
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -454,36 +517,29 @@ class _AdjustSheetState extends State<_AdjustSheet> {
               ),
             ),
           ],
+          if (_error != null) ...[
+            const SizedBox(height: 12),
+            Text(_error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          ],
           const SizedBox(height: 20),
           Row(
             children: [
               Expanded(
                 child: OutlinedButton(
-                    onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+                    onPressed: _busy ? null : () => Navigator.pop(context),
+                    child: const Text('Cancel')),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: FilledButton(
-                  onPressed: () {
-                    // For 'adjust', +/- stepper direction is encoded by sign
-                    // in the note flow: positive restock-like unless the user
-                    // typed a leading '-' in quantity (not supported) — treat
-                    // adjust separately below.
-                    final delta = _kind == 'adjust' ? _qty : _signedDelta;
-                    if (_kind == 'adjust' && _note.text.trim().isEmpty) {
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                          content: Text('Adjust needs a reason')));
-                      return;
-                    }
-                    Navigator.pop(context, <String, Object?>{
-                      'delta': delta,
-                      'kind': _kind,
-                      if (_note.text.trim().isNotEmpty) 'note': _note.text.trim(),
-                      if (_batchId != null) 'batch_id': _batchId,
-                      if (_expiryDate != null) 'expiry_date': _expiryDate,
-                    });
-                  },
-                  child: const Text('Save change'),
+                  onPressed: _busy ? null : _submit,
+                  child: _busy
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Text('Save change'),
                 ),
               ),
             ],
@@ -499,7 +555,8 @@ class _AdjustSheetState extends State<_AdjustSheet> {
 
 class _GroceryFormDialog extends StatefulWidget {
   final String? initialName;
-  const _GroceryFormDialog({this.initialName});
+  final Future<void> Function(Map<String, Object?> form) onSubmit;
+  const _GroceryFormDialog({this.initialName, required this.onSubmit});
   @override
   State<_GroceryFormDialog> createState() => _GroceryFormDialogState();
 }
@@ -512,6 +569,37 @@ class _GroceryFormDialogState extends State<_GroceryFormDialog> {
   String _qty = '1';
   String _threshold = '';
   DateTime? _expiry;
+  bool _busy = false;
+  String? _error;
+
+  Future<void> _submit() async {
+    if (!_form.currentState!.validate()) return;
+    _form.currentState!.save();
+    final qty = double.tryParse(_qty) ?? 0;
+    final thr = double.tryParse(_threshold);
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.onSubmit(<String, Object?>{
+        'name': _name,
+        'location': _location,
+        'unit': _unit,
+        'quantity': qty,
+        if (thr != null) 'low_stock_threshold': thr,
+        if (_expiry != null) 'expiry_date': isoDate(_expiry!),
+      });
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = e is ApiException ? e.message : e.toString();
+        });
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -532,6 +620,7 @@ class _GroceryFormDialogState extends State<_GroceryFormDialog> {
                 validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
                 onSaved: (v) => _name = v!.trim(),
               ),
+              const SizedBox(height: 14),
               DropdownButtonFormField<String>(
                 initialValue: _location,
                 decoration: const InputDecoration(labelText: 'Location'),
@@ -540,11 +629,13 @@ class _GroceryFormDialogState extends State<_GroceryFormDialog> {
                     .toList(),
                 onChanged: (v) => setState(() => _location = v ?? 'pantry'),
               ),
+              const SizedBox(height: 14),
               TextFormField(
                 initialValue: _unit,
                 decoration: const InputDecoration(labelText: 'Unit (pcs, kg, L, g, pack…)'),
                 onSaved: (v) => _unit = (v?.trim().isNotEmpty ?? false) ? v!.trim() : 'pcs',
               ),
+              const SizedBox(height: 14),
               Row(
                 children: [
                   Expanded(
@@ -580,28 +671,27 @@ class _GroceryFormDialogState extends State<_GroceryFormDialog> {
                   if (picked != null) setState(() => _expiry = picked);
                 },
               ),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(_error!,
+                    style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              ],
             ],
           ),
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        TextButton(
+            onPressed: _busy ? null : () => Navigator.pop(context),
+            child: const Text('Cancel')),
         FilledButton(
-          onPressed: () {
-            if (!_form.currentState!.validate()) return;
-            _form.currentState!.save();
-            final qty = double.tryParse(_qty) ?? 0;
-            final thr = double.tryParse(_threshold);
-            Navigator.pop(context, <String, Object?>{
-              'name': _name,
-              'location': _location,
-              'unit': _unit,
-              'quantity': qty,
-              if (thr != null) 'low_stock_threshold': thr,
-              if (_expiry != null) 'expiry_date': isoDate(_expiry!),
-            });
-          },
-          child: const Text('Add item'),
+          onPressed: _busy ? null : _submit,
+          child: _busy
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2))
+              : const Text('Add item'),
         ),
       ],
     );

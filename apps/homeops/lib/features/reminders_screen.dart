@@ -23,7 +23,11 @@ class _RemindersScreenState extends State<RemindersScreen> {
     _future = widget.api.getReminders();
   }
 
-  void _reload() => setState(() => _future = widget.api.getReminders());
+  void _reload() {
+    setState(() {
+      _future = widget.api.getReminders();
+    });
+  }
 
   Color _kindColor(String kind) => switch (kind) {
         'bill' => kDanger,
@@ -169,9 +173,9 @@ class _RemindersScreenState extends State<RemindersScreen> {
   }
 
   Future<void> _snoozeMenu(Reminder r) async {
-    final days = await showModalBottomSheet<int>(
-      context: context,
-      builder: (_) => SafeArea(
+    final days = await showAppModal<int>(
+      context,
+      (_) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -198,6 +202,8 @@ class _RemindersScreenState extends State<RemindersScreen> {
     final titleCtrl = TextEditingController();
     DateTime date = DateTime.now().add(const Duration(days: 1));
     TimeOfDay time = const TimeOfDay(hour: 9, minute: 0);
+    bool busy = false;
+    String? dialogError;
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => StatefulBuilder(
@@ -211,10 +217,13 @@ class _RemindersScreenState extends State<RemindersScreen> {
                 decoration: const InputDecoration(labelText: 'Title'),
                 autofocus: true,
               ),
+              const SizedBox(height: 12),
               ListTile(
                 contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.calendar_today_outlined),
                 title: const Text('Date'),
                 subtitle: Text(formatDate(date)),
+                trailing: const Icon(Icons.chevron_right),
                 onTap: () async {
                   final p = await showDatePicker(
                     context: context,
@@ -227,35 +236,65 @@ class _RemindersScreenState extends State<RemindersScreen> {
               ),
               ListTile(
                 contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.schedule_outlined),
                 title: const Text('Time'),
                 subtitle: Text(time.format(context)),
+                trailing: const Icon(Icons.chevron_right),
                 onTap: () async {
                   final p = await showTimePicker(context: context, initialTime: time);
                   if (p != null) setLocal(() => time = p);
                 },
               ),
+              if (dialogError != null) ...[
+                const SizedBox(height: 8),
+                Text(dialogError!,
+                    style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              ],
             ],
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Create')),
+            TextButton(
+                onPressed: busy ? null : () => Navigator.pop(context, false),
+                child: const Text('Cancel')),
+            FilledButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      if (titleCtrl.text.trim().isEmpty) {
+                        setLocal(() => dialogError = 'Title is required');
+                        return;
+                      }
+                      setLocal(() {
+                        busy = true;
+                        dialogError = null;
+                      });
+                      final when = DateTime(
+                          date.year, date.month, date.day, time.hour, time.minute);
+                      try {
+                        await widget.api.createReminder({
+                          'title': titleCtrl.text.trim(),
+                          'scheduled_for': when.toUtc().toIso8601String(),
+                        });
+                        if (context.mounted) Navigator.pop(context, true);
+                      } catch (e) {
+                        setLocal(() {
+                          busy = false;
+                          dialogError =
+                              e is ApiException ? e.message : e.toString();
+                        });
+                      }
+                    },
+              child: busy
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Text('Create'),
+            ),
           ],
         ),
       ),
     );
-    if (ok != true || !mounted) return;
-    final when = DateTime(date.year, date.month, date.day, time.hour, time.minute);
-    try {
-      await widget.api.createReminder({
-        'title': titleCtrl.text.trim(),
-        'scheduled_for': when.toUtc().toIso8601String(),
-      });
-      _reload();
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Could not create reminder: $e')));
-      }
-    }
+    if (ok == true && mounted) _reload();
   }
 }

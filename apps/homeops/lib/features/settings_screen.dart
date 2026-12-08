@@ -79,20 +79,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(height: 10),
                 TextField(
                   controller: _urlCtrl,
-                  decoration: const InputDecoration(hintText: 'http://…:8080'),
+                  decoration: const InputDecoration(
+                    labelText: 'HomeOps server URL',
+                    hintText: 'http://192.168.1.50:8080',
+                    prefixIcon: Icon(Icons.link),
+                  ),
+                  keyboardType: TextInputType.url,
                 ),
-                const SizedBox(height: 10),
-                FilledButton(
-                  onPressed: () {
-                    final url = _urlCtrl.text.trim().replaceAll(RegExp(r'/$'), '');
-                    if (url.isEmpty || !url.startsWith('http')) {
-                      _snack('Enter a valid http(s) URL');
-                      return;
-                    }
-                    widget.onBaseUrlChanged(url);
-                    _snack('Server URL saved. Reconnecting…');
-                  },
-                  child: const Text('Save server URL'),
+                const SizedBox(height: 6),
+                Text('Changing the server signs you out and reconnects to the new address.',
+                    style: TextStyle(
+                        fontSize: 13,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                const SizedBox(height: 12),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: SizedBox(
+                    width: 220,
+                    child: FilledButton(
+                      onPressed: () {
+                        final url =
+                            _urlCtrl.text.trim().replaceAll(RegExp(r'/$'), '');
+                        if (url.isEmpty || !url.startsWith('http')) {
+                          _snack('Enter a valid http(s) URL');
+                          return;
+                        }
+                        widget.onBaseUrlChanged(url);
+                        _snack('Server URL saved. Reconnecting…');
+                      },
+                      child: const Text('Save server URL'),
+                    ),
+                  ),
                 ),
               ],
             ),

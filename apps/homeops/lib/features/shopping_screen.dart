@@ -23,7 +23,11 @@ class _ShoppingScreenState extends State<ShoppingScreen> {
     _future = widget.api.getShoppingLists();
   }
 
-  void _reload() => setState(() => _future = widget.api.getShoppingLists());
+  void _reload() {
+    setState(() {
+      _future = widget.api.getShoppingLists();
+    });
+  }
 
   ShoppingList? _openList(List<ShoppingList> lists) {
     for (final l in lists) {
@@ -53,11 +57,13 @@ class _ShoppingScreenState extends State<ShoppingScreen> {
             ),
             Padding(
               padding: const EdgeInsets.all(16),
-              child: SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: _fromLowStock,
-                  child: const Text('Add low-stock items'),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 320),
+                  child: FilledButton(
+                    onPressed: _fromLowStock,
+                    child: const Text('Add low-stock items'),
+                  ),
                 ),
               ),
             ),
@@ -65,7 +71,10 @@ class _ShoppingScreenState extends State<ShoppingScreen> {
           onRetry: _reload,
           builder: (context, lists) {
             final list = _openList(lists)!;
-            return ListView(
+            return Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 720),
+                child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
                 Text(list.name, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
@@ -113,6 +122,8 @@ class _ShoppingScreenState extends State<ShoppingScreen> {
                   ),
                 ],
               ],
+                ),
+              ),
             );
           },
         ),
@@ -193,7 +204,9 @@ class _ShoppingScreenState extends State<ShoppingScreen> {
       await widget.api.createListFromLowStock();
       _reload();
     } on ApiException catch (e) {
-      _snack(e.status == 409 ? 'An open list was already generated today.' : 'Error: ${e.message}');
+      _snack(e.status == 409
+          ? 'An open list was already generated today.'
+          : e.message);
     } catch (e) {
       _snack('Could not build list: $e');
     }
@@ -203,37 +216,82 @@ class _ShoppingScreenState extends State<ShoppingScreen> {
     final nameCtrl = TextEditingController();
     final qtyCtrl = TextEditingController(text: '1');
     final unitCtrl = TextEditingController(text: 'pcs');
+    bool busy = false;
+    String? dialogError;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Add to list'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Item')),
-            TextField(
-                controller: qtyCtrl,
-                decoration: const InputDecoration(labelText: 'Quantity'),
-                keyboardType: TextInputType.number),
-            TextField(controller: unitCtrl, decoration: const InputDecoration(labelText: 'Unit')),
+      builder: (_) => StatefulBuilder(
+        builder: (context, setLocal) => AlertDialog(
+          title: const Text('Add to list'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(labelText: 'Item'),
+                  autofocus: true),
+              const SizedBox(height: 14),
+              TextField(
+                  controller: qtyCtrl,
+                  decoration: const InputDecoration(labelText: 'Quantity'),
+                  keyboardType: TextInputType.number),
+              const SizedBox(height: 14),
+              TextField(
+                  controller: unitCtrl,
+                  decoration: const InputDecoration(labelText: 'Unit')),
+              if (dialogError != null) ...[
+                const SizedBox(height: 10),
+                Text(dialogError!,
+                    style:
+                        TextStyle(color: Theme.of(context).colorScheme.error)),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: busy ? null : () => Navigator.pop(context, false),
+                child: const Text('Cancel')),
+            FilledButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      if (nameCtrl.text.trim().isEmpty) {
+                        setLocal(() => dialogError = 'Item name is required');
+                        return;
+                      }
+                      setLocal(() {
+                        busy = true;
+                        dialogError = null;
+                      });
+                      try {
+                        await widget.api.addShoppingItem(list.id, {
+                          'name': nameCtrl.text.trim(),
+                          'quantity_needed': double.tryParse(qtyCtrl.text) ?? 1,
+                          'unit': unitCtrl.text.trim(),
+                        });
+                        if (context.mounted) Navigator.pop(context, true);
+                      } catch (e) {
+                        setLocal(() {
+                          busy = false;
+                          dialogError =
+                              e is ApiException ? e.message : e.toString();
+                        });
+                      }
+                    },
+              child: busy
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Text('Add'),
+            ),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Add')),
-        ],
       ),
     );
-    if (ok != true || !mounted) return;
-    try {
-      await widget.api.addShoppingItem(list.id, {
-        'name': nameCtrl.text.trim(),
-        'quantity_needed': double.tryParse(qtyCtrl.text) ?? 1,
-        'unit': unitCtrl.text.trim(),
-      });
-      _reload();
-    } catch (e) {
-      _snack('Could not add item: $e');
-    }
+    nameCtrl.dispose();
+    qtyCtrl.dispose();
+    unitCtrl.dispose();
+    if (ok == true && mounted) _reload();
   }
 }

@@ -27,7 +27,11 @@ class _BillsScreenState extends State<BillsScreen> {
     _future = widget.api.getBills();
   }
 
-  void _reload() => setState(() => _future = widget.api.getBills());
+  void _reload() {
+    setState(() {
+      _future = widget.api.getBills();
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -159,25 +163,19 @@ class _BillsScreenState extends State<BillsScreen> {
   }
 
   Future<void> _addBillDialog() async {
-    final form = await showDialog<Map<String, Object?>>(
+    final ok = await showDialog<bool>(
       context: context,
-      builder: (_) => const _BillFormDialog(),
+      builder: (_) => _BillFormDialog(
+        onSubmit: (form) => widget.api.createBill(form),
+      ),
     );
-    if (form == null || !mounted) return;
-    try {
-      await widget.api.createBill(form);
-      _reload();
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Could not add bill: $e')));
-      }
-    }
+    if (ok == true && mounted) _reload();
   }
 }
 
 class _BillFormDialog extends StatefulWidget {
-  const _BillFormDialog();
+  final Future<void> Function(Map<String, Object?> form) onSubmit;
+  const _BillFormDialog({required this.onSubmit});
   @override
   State<_BillFormDialog> createState() => _BillFormDialogState();
 }
@@ -189,8 +187,40 @@ class _BillFormDialogState extends State<_BillFormDialog> {
   String _amount = '';
   int _interval = 1;
   int _anchor = 14;
-  String _currency = 'INR';
+  bool _busy = false;
+  String? _error;
   final _leads = {7: true, 1: true, 0: true};
+
+  Future<void> _submit() async {
+    if (!_form.currentState!.validate()) return;
+    _form.currentState!.save();
+    final amount = double.tryParse(_amount);
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.onSubmit(<String, Object?>{
+        'name': _name,
+        if (_provider.isNotEmpty) 'provider': _provider,
+        'interval_months': _interval,
+        'anchor_day': _anchor,
+        // No currency key: the server applies the household default.
+        if (amount != null && amount > 0)
+          'expected_amount_cents': (amount * 100).round(),
+        'reminder_lead_days':
+            _leads.entries.where((e) => e.value).map((e) => e.key).toList(),
+      });
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = e is ApiException ? e.message : e.toString();
+        });
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -207,16 +237,27 @@ class _BillFormDialogState extends State<_BillFormDialog> {
                 validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
                 onSaved: (v) => _name = v!.trim(),
               ),
+              const SizedBox(height: 14),
               TextFormField(
                 decoration: const InputDecoration(labelText: 'Provider (optional)'),
                 onSaved: (v) => _provider = v?.trim() ?? '',
               ),
+              const SizedBox(height: 14),
               TextFormField(
-                decoration: const InputDecoration(labelText: 'Expected amount (optional, ₹)'),
+                decoration: const InputDecoration(
+                    labelText: 'Expected amount (optional)',
+                    helperText: 'Leave empty if it varies each month'),
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d.]'))],
+                validator: (v) {
+                  final t = (v ?? '').trim();
+                  if (t.isEmpty) return null;
+                  final d = double.tryParse(t);
+                  return (d == null || d < 0) ? 'Enter a valid amount' : null;
+                },
                 onSaved: (v) => _amount = v ?? '',
               ),
+              const SizedBox(height: 14),
               Row(
                 children: [
                   Expanded(
@@ -244,14 +285,19 @@ class _BillFormDialogState extends State<_BillFormDialog> {
                   ),
                 ],
               ),
-              TextFormField(
-                initialValue: _currency,
-                decoration: const InputDecoration(labelText: 'Currency'),
-                onSaved: (v) => _currency = (v?.trim().toUpperCase().isNotEmpty ?? false)
-                    ? v!.trim().toUpperCase()
-                    : 'INR',
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Icon(Icons.info_outline,
+                      size: 16, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                  const SizedBox(width: 6),
+                  const Expanded(
+                    child: Text('Currency comes from your household settings.',
+                        style: TextStyle(fontSize: 13)),
+                  ),
+                ],
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 14),
               const Align(
                 alignment: Alignment.centerLeft,
                 child: Text('Remind me before due date:',
@@ -267,32 +313,27 @@ class _BillFormDialogState extends State<_BillFormDialog> {
                   );
                 }).toList(),
               ),
+              if (_error != null) ...[
+                const SizedBox(height: 14),
+                Text(_error!,
+                    style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              ],
             ],
           ),
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        TextButton(
+            onPressed: _busy ? null : () => Navigator.pop(context),
+            child: const Text('Cancel')),
         FilledButton(
-          onPressed: () {
-            if (!_form.currentState!.validate()) return;
-            _form.currentState!.save();
-            final amount = double.tryParse(_amount);
-            Navigator.pop(context, <String, Object?>{
-              'name': _name,
-              if (_provider.isNotEmpty) 'provider': _provider,
-              'interval_months': _interval,
-              'anchor_day': _anchor,
-              'currency': _currency,
-              if (amount != null && amount > 0)
-                'expected_amount_cents': (amount * 100).round(),
-              'reminder_lead_days': _leads.entries
-                  .where((e) => e.value)
-                  .map((e) => e.key)
-                  .toList(),
-            });
-          },
-          child: const Text('Add bill'),
+          onPressed: _busy ? null : _submit,
+          child: _busy
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2))
+              : const Text('Add bill'),
         ),
       ],
     );
@@ -323,7 +364,11 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
     _future = widget.api.getBill(widget.billId);
   }
 
-  void _reload() => setState(() => _future = widget.api.getBill(widget.billId));
+  void _reload() {
+    setState(() {
+      _future = widget.api.getBill(widget.billId);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -483,20 +528,18 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
   }
 
   Future<void> _markPaid(Bill bill, Occurrence next) async {
-    final result = await showModalBottomSheet<Map<String, Object?>>(
-      context: context,
-      isScrollControlled: true,
-      builder: (_) => _MarkPaidSheet(bill: bill, occurrence: next),
+    final ok = await showAppModal<bool>(
+      context,
+      (_) => _MarkPaidSheet(
+        bill: bill,
+        occurrence: next,
+        onPay: (body) => widget.api.payOccurrence(bill.id, next.id, body),
+      ),
     );
-    if (result == null || !mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      await widget.api.payOccurrence(bill.id, next.id, result);
-      if (!mounted) return;
+    if (ok == true && mounted) {
       _reload();
-      messenger.showSnackBar(const SnackBar(content: Text('Payment recorded')));
-    } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('Could not record payment: $e')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Payment recorded')));
     }
   }
 }
@@ -504,7 +547,9 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
 class _MarkPaidSheet extends StatefulWidget {
   final Bill bill;
   final Occurrence occurrence;
-  const _MarkPaidSheet({required this.bill, required this.occurrence});
+  final Future<void> Function(Map<String, Object?> body) onPay;
+  const _MarkPaidSheet(
+      {required this.bill, required this.occurrence, required this.onPay});
 
   @override
   State<_MarkPaidSheet> createState() => _MarkPaidSheetState();
@@ -515,6 +560,36 @@ class _MarkPaidSheetState extends State<_MarkPaidSheet> {
   late final TextEditingController _ref;
   DateTime _date = DateTime.now();
   String _method = 'UPI';
+  bool _busy = false;
+  String? _error;
+
+  Future<void> _submit() async {
+    final amount = double.tryParse(_amount.text.trim());
+    if (amount == null || amount <= 0) {
+      setState(() => _error = 'Enter a valid amount');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.onPay(<String, Object?>{
+        'paid_amount_cents': (amount * 100).round(),
+        'paid_at': isoDate(_date),
+        'payment_method': _method,
+        if (_ref.text.trim().isNotEmpty) 'reference': _ref.text.trim(),
+      });
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = e is ApiException ? e.message : e.toString();
+        });
+      }
+    }
+  }
 
   @override
   void initState() {
@@ -582,32 +657,29 @@ class _MarkPaidSheetState extends State<_MarkPaidSheet> {
               controller: _ref,
               decoration: const InputDecoration(labelText: 'Reference (optional)'),
             ),
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              Text(_error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            ],
             const SizedBox(height: 20),
             Row(
               children: [
                 Expanded(
                   child: OutlinedButton(
-                      onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+                      onPressed: _busy ? null : () => Navigator.pop(context),
+                      child: const Text('Cancel')),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: FilledButton(
-                    onPressed: () {
-                      final amount = double.tryParse(_amount.text.trim());
-                      if (amount == null || amount <= 0) {
-                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                            content: Text('Enter a valid amount')));
-                        return;
-                      }
-                      Navigator.pop(context, <String, Object?>{
-                        'paid_amount_cents': (amount * 100).round(),
-                        'paid_at': isoDate(_date),
-                        'payment_method': _method,
-                        if (_ref.text.trim().isNotEmpty) 'reference': _ref.text.trim(),
-                      });
-                      // (pop handled above)
-                    },
-                    child: const Text('Confirm payment'),
+                    onPressed: _busy ? null : _submit,
+                    child: _busy
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Text('Confirm payment'),
                   ),
                 ),
               ],
