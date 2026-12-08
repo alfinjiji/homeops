@@ -490,6 +490,76 @@ class ServerService {
       );
 }
 
+class ProfileMembership {
+  final String householdId;
+  final String householdName;
+  final String role;
+  final String timezone;
+  final String currency;
+  const ProfileMembership({
+    required this.householdId,
+    required this.householdName,
+    required this.role,
+    required this.timezone,
+    required this.currency,
+  });
+
+  factory ProfileMembership.fromJson(Map<String, dynamic> j) =>
+      ProfileMembership(
+        householdId: j['id'].toString(),
+        householdName: j['name'].toString(),
+        role: j['role'].toString(),
+        timezone: j['timezone'].toString(),
+        currency: j['currency'].toString(),
+      );
+}
+
+class ProfileData {
+  final String id;
+  final String email;
+  final String displayName;
+  final String? timezone;
+  final bool isActive;
+  final DateTime? createdAt;
+  final List<ProfileMembership> memberships;
+
+  const ProfileData({
+    required this.id,
+    required this.email,
+    required this.displayName,
+    this.timezone,
+    required this.isActive,
+    this.createdAt,
+    required this.memberships,
+  });
+
+  String get initials {
+    final parts =
+        displayName.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    if (parts.isEmpty) {
+      return email.isNotEmpty ? email[0].toUpperCase() : '?';
+    }
+    if (parts.length == 1) return parts.first[0].toUpperCase();
+    return (parts.first[0] + parts.last[0]).toUpperCase();
+  }
+
+  String? get primaryRole =>
+      memberships.isEmpty ? null : memberships.first.role;
+
+  factory ProfileData.fromJson(Map<String, dynamic> j) => ProfileData(
+        id: j['id'].toString(),
+        email: j['email'].toString(),
+        displayName: j['display_name'].toString(),
+        timezone: j['timezone'] as String?,
+        isActive: j['is_active'] == true,
+        createdAt: parseDateTime(j['created_at']),
+        memberships: (j['memberships'] as List? ?? const [])
+            .map((e) =>
+                ProfileMembership.fromJson((e as Map).cast<String, dynamic>()))
+            .toList(),
+      );
+}
+
 class Household {
   final String id;
   final String name;

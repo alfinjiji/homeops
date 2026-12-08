@@ -6,6 +6,7 @@ import 'features/dashboard_screen.dart';
 import 'features/grocery_screen.dart';
 import 'features/login_screen.dart';
 import 'features/notes_screen.dart';
+import 'features/profile_screen.dart';
 import 'features/reminders_screen.dart';
 import 'features/server_screen.dart';
 import 'features/settings_screen.dart';
@@ -135,6 +136,9 @@ class _AppShellState extends State<AppShell> {
   AppScreen _screen = AppScreen.dashboard;
   String? _selectedBillId;
   int _reminderBadge = 0;
+  String? _profileName;
+  String? _profileEmail;
+  String? _profileRole;
   UpdateInfo? _updateInfo;
   String? _currentVersion;
   bool _updateDismissed = false;
@@ -155,6 +159,42 @@ class _AppShellState extends State<AppShell> {
     super.initState();
     _loadBadge();
     _checkForUpdates();
+    _loadProfile();
+  }
+
+  Future<void> _loadProfile() async {
+    try {
+      final p = await widget.api.getProfile();
+      if (mounted) {
+        setState(() {
+          _profileName = p.displayName;
+          _profileEmail = p.email;
+          _profileRole = p.primaryRole;
+        });
+      }
+    } catch (_) {
+      if (mounted && widget.api.userEmail != null) {
+        setState(() {
+          _profileEmail = widget.api.userEmail;
+          _profileName = widget.api.userEmail;
+          _profileRole = widget.api.userRole;
+        });
+      }
+    }
+  }
+
+  String get _avatarInitials {
+    final source = (_profileName ?? _profileEmail ?? '?').trim();
+    if (source.isEmpty) return '?';
+    final parts = source.split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    if (parts.isEmpty) return '?';
+    if (parts.length == 1) return parts.first[0].toUpperCase();
+    return (parts.first[0] + parts.last[0]).toUpperCase();
+  }
+
+  Future<void> _endSession() async {
+    await widget.api.logout();
+    widget.onLogout();
   }
 
   Future<void> _checkForUpdates() async {
@@ -194,12 +234,6 @@ class _AppShellState extends State<AppShell> {
     });
   }
 
-  int get _navIndex {
-    final s = _screen == AppScreen.billDetail ? AppScreen.bills : _screen;
-    final i = _railScreens.indexOf(s);
-    return i < 0 ? 0 : i;
-  }
-
   Widget _body(AppScreen s) {
     switch (s) {
       case AppScreen.dashboard:
@@ -229,6 +263,14 @@ class _AppShellState extends State<AppShell> {
         return ServerScreen(api: widget.api);
       case AppScreen.notes:
         return NotesScreen(api: widget.api);
+      case AppScreen.profile:
+        return ProfileScreen(
+          api: widget.api,
+          updateInfo: _updateInfo,
+          currentVersion: _currentVersion,
+          onSessionEnded: _endSession,
+          onProfileUpdated: _loadProfile,
+        );
       case AppScreen.settings:
         return SettingsScreen(
           api: widget.api,
@@ -248,6 +290,7 @@ class _AppShellState extends State<AppShell> {
       AppScreen.server => Icons.dns_outlined,
       AppScreen.notes => Icons.note_alt_outlined,
       AppScreen.settings => Icons.settings_outlined,
+      AppScreen.profile => Icons.person_outline,
       AppScreen.billDetail => Icons.receipt_long_outlined,
     };
     if (s == AppScreen.reminders && _reminderBadge > 0) {
@@ -265,6 +308,7 @@ class _AppShellState extends State<AppShell> {
         AppScreen.server => 'Server',
         AppScreen.notes => 'Notes',
         AppScreen.settings => 'Settings',
+        AppScreen.profile => 'Profile',
         AppScreen.billDetail => 'Bill',
       };
 
@@ -312,6 +356,29 @@ class _AppShellState extends State<AppShell> {
         appBar: AppBar(
           title: const Text('HomeOps'),
           actions: [
+            if (_updateInfo != null)
+              IconButton(
+                icon: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    const Icon(Icons.system_update_outlined),
+                    Positioned(
+                      top: -2,
+                      right: -2,
+                      child: Container(
+                        width: 9,
+                        height: 9,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                tooltip: 'Update available',
+                onPressed: () => showUpdateFlow(context, _updateInfo!),
+              ),
             IconButton(
               icon: const Icon(Icons.dns_outlined),
               tooltip: 'Server',
@@ -326,6 +393,17 @@ class _AppShellState extends State<AppShell> {
               icon: const Icon(Icons.settings_outlined),
               tooltip: 'Settings',
               onPressed: () => _go(AppScreen.settings),
+            ),
+            IconButton(
+              icon: CircleAvatar(
+                radius: 16,
+                backgroundColor: kLink,
+                foregroundColor: Colors.white,
+                child: Text(_avatarInitials,
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
+              ),
+              tooltip: 'Profile',
+              onPressed: () => _go(AppScreen.profile),
             ),
           ],
         ),
@@ -346,23 +424,238 @@ class _AppShellState extends State<AppShell> {
     return Scaffold(
       body: Row(
         children: [
-          NavigationRail(
+          _DesktopSidebar(
             extended: width >= 1100,
-            selectedIndex: _navIndex,
-            onDestinationSelected: (i) => _go(_railScreens[i]),
-            leading: const Padding(
-              padding: EdgeInsets.symmetric(vertical: 16),
-              child: Icon(Icons.home_work_outlined, size: 28),
-            ),
-            destinations: _railScreens
-                .map((s) => NavigationRailDestination(
-                      icon: _destIcon(s),
-                      label: Text(_label(s)),
-                    ))
-                .toList(),
+            screens: _railScreens,
+            selected: _screen,
+            badge: _reminderBadge,
+            updateInfo: _updateInfo,
+            profileInitials: _avatarInitials,
+            profileName: _profileName,
+            profileEmail: _profileEmail,
+            profileRole: _profileRole,
+            onSelect: _go,
+            onProfile: () => _go(AppScreen.profile),
+            onUpdate: _updateInfo == null
+                ? null
+                : () => showUpdateFlow(context, _updateInfo!),
           ),
           const VerticalDivider(width: 1),
           Expanded(child: body),
+        ],
+      ),
+    );
+  }
+}
+
+/// Desktop sidebar: destinations, an update-available entry (only when a
+/// newer release exists), and the signed-in user's avatar pinned at the
+/// bottom — tapping it opens the profile.
+class _DesktopSidebar extends StatelessWidget {
+  final bool extended;
+  final List<AppScreen> screens;
+  final AppScreen selected;
+  final int badge;
+  final UpdateInfo? updateInfo;
+  final String profileInitials;
+  final String? profileName;
+  final String? profileEmail;
+  final String? profileRole;
+  final void Function(AppScreen) onSelect;
+  final VoidCallback onProfile;
+  final VoidCallback? onUpdate;
+
+  const _DesktopSidebar({
+    required this.extended,
+    required this.screens,
+    required this.selected,
+    required this.badge,
+    required this.updateInfo,
+    required this.profileInitials,
+    required this.profileName,
+    required this.profileEmail,
+    required this.profileRole,
+    required this.onSelect,
+    required this.onProfile,
+    required this.onUpdate,
+  });
+
+  IconData _iconFor(AppScreen s) => switch (s) {
+        AppScreen.dashboard => Icons.home_outlined,
+        AppScreen.bills => Icons.receipt_long_outlined,
+        AppScreen.grocery => Icons.kitchen_outlined,
+        AppScreen.shopping => Icons.shopping_cart_outlined,
+        AppScreen.reminders => Icons.notifications_outlined,
+        AppScreen.server => Icons.dns_outlined,
+        AppScreen.notes => Icons.note_alt_outlined,
+        AppScreen.settings => Icons.settings_outlined,
+        AppScreen.profile => Icons.person_outline,
+        AppScreen.billDetail => Icons.receipt_long_outlined,
+      };
+
+  String _labelFor(AppScreen s) => switch (s) {
+        AppScreen.dashboard => 'Home',
+        AppScreen.bills => 'Bills',
+        AppScreen.grocery => 'Grocery',
+        AppScreen.shopping => 'List',
+        AppScreen.reminders => 'Alerts',
+        AppScreen.server => 'Server',
+        AppScreen.notes => 'Notes',
+        AppScreen.settings => 'Settings',
+        AppScreen.profile => 'Profile',
+        AppScreen.billDetail => 'Bill',
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final effectiveSelected =
+        selected == AppScreen.billDetail ? AppScreen.bills : selected;
+    return Container(
+      width: extended ? 248 : 84,
+      color: scheme.surfaceContainerHighest,
+      child: Column(
+        children: [
+          const SizedBox(height: 18),
+          Icon(Icons.home_work_outlined, size: 28, color: scheme.onSurface),
+          const SizedBox(height: 18),
+          for (final s in screens)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: () => onSelect(s),
+                child: Container(
+                  padding: EdgeInsets.symmetric(
+                      horizontal: extended ? 14 : 0, vertical: 10),
+                  alignment: extended ? Alignment.centerLeft : Alignment.center,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(999),
+                    color: effectiveSelected == s ? kLink : null,
+                  ),
+                  child: Row(
+                    mainAxisSize: extended ? MainAxisSize.max : MainAxisSize.min,
+                    mainAxisAlignment: extended
+                        ? MainAxisAlignment.start
+                        : MainAxisAlignment.center,
+                    children: [
+                      if (s == AppScreen.reminders && badge > 0)
+                        Badge(
+                            label: Text('$badge'),
+                            child: Icon(_iconFor(s),
+                                color: effectiveSelected == s
+                                    ? Colors.white
+                                    : scheme.onSurfaceVariant))
+                      else
+                        Icon(_iconFor(s),
+                            color: effectiveSelected == s
+                                ? Colors.white
+                                : scheme.onSurfaceVariant),
+                      if (extended) ...[
+                        const SizedBox(width: 12),
+                        Text(_labelFor(s),
+                            style: TextStyle(
+                                color: effectiveSelected == s
+                                    ? Colors.white
+                                    : scheme.onSurfaceVariant,
+                                fontWeight: effectiveSelected == s
+                                    ? FontWeight.w600
+                                    : FontWeight.w400)),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          const Spacer(),
+          if (updateInfo != null && onUpdate != null) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: onUpdate,
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: extended
+                      ? Row(
+                          children: [
+                            const Icon(Icons.system_update_outlined,
+                                color: kLink),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text('Update available',
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.w600)),
+                                  Text(updateInfo!.tag,
+                                      style: TextStyle(
+                                          fontSize: 12,
+                                          color: scheme.onSurfaceVariant)),
+                                ],
+                              ),
+                            ),
+                          ],
+                        )
+                      : const Icon(Icons.system_update_outlined, color: kLink),
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+          ],
+          const Divider(height: 1),
+          InkWell(
+            onTap: onProfile,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(extended ? 14 : 8, 12, 14, 16),
+              child: extended
+                  ? Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 20,
+                          backgroundColor: kLink,
+                          foregroundColor: Colors.white,
+                          child: Text(profileInitials,
+                              style: const TextStyle(
+                                  fontSize: 13, fontWeight: FontWeight.w600)),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(profileName ?? profileEmail ?? 'Profile',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w600)),
+                              Text(
+                                  profileRole == 'admin'
+                                      ? 'Admin · tap for profile'
+                                      : 'Tap for profile',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      color: scheme.onSurfaceVariant)),
+                            ],
+                          ),
+                        ),
+                      ],
+                    )
+                  : Center(
+                      child: CircleAvatar(
+                        radius: 20,
+                        backgroundColor: kLink,
+                        foregroundColor: Colors.white,
+                        child: Text(profileInitials,
+                            style: const TextStyle(
+                                fontSize: 13, fontWeight: FontWeight.w600)),
+                      ),
+                    ),
+            ),
+          ),
         ],
       ),
     );
