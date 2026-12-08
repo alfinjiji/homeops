@@ -631,6 +631,18 @@ class GroceryHandler {
         ? <String, Object?>{}
         : await readJsonBody(req);
     final hid = await resolveHousehold(auth, user, b['household_id']?.toString());
+    final low = await db.query('''
+      SELECT * FROM grocery_items
+      WHERE household_id=@h AND archived_at IS NULL
+        AND low_stock_threshold IS NOT NULL AND quantity < low_stock_threshold
+      ORDER BY name
+    ''', {'h': hid});
+    if (low.isEmpty) {
+      // Nothing to add — don't create an empty list that would then block
+      // today's generation with a 409 when something does run low.
+      throw ApiException.unprocessable(
+          'No low-stock items right now — nothing was added');
+    }
     // Idempotent per day: an open 'Shopping' list created today blocks a dup.
     final today = await _today(hid);
     final existing = await db.queryOne('''
@@ -642,12 +654,6 @@ class GroceryHandler {
     if (existing != null) {
       throw ApiException.conflict('open Shopping list already generated today');
     }
-    final low = await db.query('''
-      SELECT * FROM grocery_items
-      WHERE household_id=@h AND archived_at IS NULL
-        AND low_stock_threshold IS NOT NULL AND quantity < low_stock_threshold
-      ORDER BY name
-    ''', {'h': hid});
     late String listId;
     final created = <Object?>[];
     await db.transaction<void>((tx) async {

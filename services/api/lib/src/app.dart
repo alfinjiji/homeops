@@ -126,6 +126,20 @@ class HomeOpsApp {
     if (seg.isEmpty) return jsonOk({'app': 'homeops-api', 'version': apiVersion});
 
     switch (seg[0]) {
+      case 'auth':
+        if (seg.length == 2 && seg[1] == 'me' && m == 'GET') {
+          return household.getProfile(req, user);
+        }
+        if (seg.length == 2 && seg[1] == 'me' && m == 'PATCH') {
+          return household.updateProfile(req, user);
+        }
+        if (seg.length == 2 && seg[1] == 'change-password' && m == 'POST') {
+          return household.changePassword(req, user);
+        }
+        if (seg.length == 2 && seg[1] == 'change-email' && m == 'POST') {
+          return household.changeEmail(req, user);
+        }
+        break;
       case 'bills':
         if (seg.length == 2 && seg[1] == 'trends' && m == 'GET') {
           return bills.trends(req, user);

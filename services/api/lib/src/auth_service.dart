@@ -236,6 +236,80 @@ class AuthService {
     return true;
   }
 
+  /// Own-profile payload for GET /auth/me.
+  Future<Map<String, Object?>?> profileOf(String userId) async {
+    final row = await db.queryOne('''
+      SELECT id, email, display_name, timezone, is_active, created_at
+      FROM users WHERE id=@id
+    ''', {'id': userId});
+    if (row == null) return null;
+    return {
+      ...userPublicJson(row),
+      'created_at': asDateTimeString(row['created_at']),
+      'memberships': await _memberships(userId),
+    };
+  }
+
+  Future<String> _passwordHashOf(String userId) async {
+    final row = await db.queryOne(
+        'SELECT password_hash FROM users WHERE id=@id', {'id': userId});
+    if (row == null) throw ApiException.notFound('user not found');
+    return row['password_hash'].toString();
+  }
+
+  /// Self-service password change: verifies the current password, then
+  /// revokes every session (all devices must log in again).
+  Future<void> changePassword(
+      String userId, String current, String newPassword) async {
+    if (newPassword.length < 8) {
+      throw ApiException.unprocessable('password must be at least 8 characters');
+    }
+    if (!verifyPassword(current, await _passwordHashOf(userId))) {
+      throw ApiException.unauthorized('current password is incorrect');
+    }
+    await db.transaction<void>((tx) async {
+      await tx.execute('UPDATE users SET password_hash=@p WHERE id=@u',
+          {'p': hashPassword(newPassword), 'u': userId});
+      await tx.execute(
+          'UPDATE sessions SET revoked_at=now() WHERE user_id=@u AND revoked_at IS NULL',
+          {'u': userId});
+    });
+  }
+
+  /// Self-service email change: verifies the current password, enforces
+  /// uniqueness, then revokes every session.
+  Future<void> changeEmail(
+      String userId, String currentPassword, String newEmailRaw) async {
+    final email = newEmailRaw.trim();
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+      throw ApiException.unprocessable('new_email must be a valid email address');
+    }
+    if (!verifyPassword(currentPassword, await _passwordHashOf(userId))) {
+      throw ApiException.unauthorized('current password is incorrect');
+    }
+    final existing = await db.queryOne(
+        'SELECT id FROM users WHERE email=@e AND id<>@u', {'e': email, 'u': userId});
+    if (existing != null) {
+      throw ApiException.conflict('email already in use');
+    }
+    await db.transaction<void>((tx) async {
+      await tx.execute('UPDATE users SET email=@e WHERE id=@u',
+          {'e': email, 'u': userId});
+      await tx.execute(
+          'UPDATE sessions SET revoked_at=now() WHERE user_id=@u AND revoked_at IS NULL',
+          {'u': userId});
+    });
+  }
+
+  Future<void> updateDisplayName(String userId, String nameRaw) async {
+    final name = nameRaw.trim();
+    if (name.isEmpty || name.length > 80) {
+      throw ApiException.unprocessable('display_name must be 1..80 characters');
+    }
+    await db.query('UPDATE users SET display_name=@n WHERE id=@u',
+        {'n': name, 'u': userId});
+  }
+
   /// First-run bootstrap: creates household + admin when no users exist.
   /// Returns true when a bootstrap happened. Called by bin/server.dart and
   /// bin/bootstrap_admin.dart.
@@ -288,6 +362,8 @@ String _uuidFromSeed(String seed) {
   return '${h.substring(0, 8)}-${h.substring(8, 12)}-4${h.substring(13, 16)}'
       '-${h.substring(16, 20)}-${h.substring(20, 32)}';
 }
+
+String? asDateTimeString(Object? v) => v is DateTime ? v.toIso8601String() : v?.toString();
 
 Map<String, Object?> userPublicJson(Map<String, Object?> r) => {
       'id': r['id'].toString(),

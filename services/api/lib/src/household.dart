@@ -141,6 +141,35 @@ class HouseholdHandler {
     }, status: 201);
   }
 
+  // ---- own profile (auth/self-service) ----
+
+  Future<Response> getProfile(Request req, AuthUser user) async {
+    final profile = await auth.profileOf(user.id);
+    if (profile == null) throw ApiException.notFound('user not found');
+    return jsonOk(profile);
+  }
+
+  Future<Response> updateProfile(Request req, AuthUser user) async {
+    final b = await readJsonBody(req);
+    await auth.updateDisplayName(user.id, reqString(b, 'display_name'));
+    final profile = await auth.profileOf(user.id);
+    return jsonOk(profile!);
+  }
+
+  Future<Response> changePassword(Request req, AuthUser user) async {
+    final b = await readJsonBody(req);
+    await auth.changePassword(user.id, reqString(b, 'current_password'),
+        reqString(b, 'new_password'));
+    return jsonOk({'ok': true, 'sessions_revoked': true});
+  }
+
+  Future<Response> changeEmail(Request req, AuthUser user) async {
+    final b = await readJsonBody(req);
+    await auth.changeEmail(user.id, reqString(b, 'current_password'),
+        reqString(b, 'new_email'));
+    return jsonOk({'ok': true, 'sessions_revoked': true});
+  }
+
   Future<Response> dashboard(Request req, AuthUser user) async {
     final hid = await resolveHousehold(
         auth, user, req.url.queryParameters['household_id']);
