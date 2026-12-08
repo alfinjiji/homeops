@@ -7,6 +7,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../src/api_client.dart';
+import '../src/theme.dart';
 import '../src/update_check.dart';
 import 'update_banner.dart';
 
@@ -70,6 +71,7 @@ class _LoginScreenState extends State<LoginScreen> {
   UpdateInfo? _updateInfo;
   String? _currentVersion;
   bool _updateDismissed = false;
+  bool _checkingUpdate = false;
   bool _connectionExpanded = false;
 
   @override
@@ -89,22 +91,37 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  /// Logged-out update check (throttled 12h via the offline cache):
+  /// Logged-out update check (throttled via the offline cache):
   /// users stuck at the login screen still learn an update exists.
-  Future<void> _checkUpdates() async {
+  /// [force] bypasses the cache — used by the manual "Check for updates"
+  /// button so a just-published release is found immediately instead of
+  /// after the negative-cache window (30 min) expires.
+  Future<void> _checkUpdates({bool force = false, bool manual = false}) async {
+    // Only manual checks show the footer spinner; the silent startup check
+    // must not spin (or flash) on every launch.
+    if (mounted && manual) setState(() => _checkingUpdate = true);
     try {
       final current = widget.appVersionOverride ??
           (await PackageInfo.fromPlatform()).version;
+      if (mounted) setState(() => _currentVersion = current);
       final info = widget.updateCheck != null
           ? await widget.updateCheck!(current)
-          : await checkForUpdateThrottled(current, cache: widget.api.cache);
-      if (mounted && info != null) {
-        setState(() {
-          _currentVersion = current;
+          : await checkForUpdateThrottled(current,
+              cache: widget.api.cache, force: force);
+      if (!mounted) return;
+      setState(() {
+        _checkingUpdate = false;
+        if (info != null) {
           _updateInfo = info;
-        });
+          _updateDismissed = false;
+        }
+      });
+      if (force && info == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('You’re up to date ($current)')));
       }
     } catch (_) {
+      if (mounted) setState(() => _checkingUpdate = false);
       // Best-effort; never block login.
     }
   }
@@ -155,8 +172,7 @@ class _LoginScreenState extends State<LoginScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Icon(Icons.home_work_outlined,
-                      size: 44, color: scheme.onSurface),
+                  const Icon(Icons.home_work_outlined, size: 44, color: kLink),
                   const SizedBox(height: 14),
                   Text(
                     'Welcome to HomeOps',
@@ -175,8 +191,10 @@ class _LoginScreenState extends State<LoginScreen> {
                   const SizedBox(height: 28),
                   SegmentedButton<bool>(
                     style: SegmentedButton.styleFrom(
-                      selectedForegroundColor: scheme.onPrimary,
-                      selectedBackgroundColor: scheme.primary,
+                      // Brand blue (as in the original design) for the
+                      // selected segment, in both light and dark modes.
+                      selectedForegroundColor: Colors.white,
+                      selectedBackgroundColor: kLink,
                       foregroundColor: scheme.onSurfaceVariant,
                       side: BorderSide(color: scheme.outlineVariant),
                     ),
@@ -327,7 +345,30 @@ class _LoginScreenState extends State<LoginScreen> {
                     onSave: widget.onBaseUrlChanged,
                     onTest: _testConnection,
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 4,
+                    children: [
+                      if (_currentVersion != null)
+                        Text('HomeOps $_currentVersion',
+                            style: TextStyle(
+                                color: scheme.onSurfaceVariant, fontSize: 13)),
+                      TextButton.icon(
+                        onPressed: _checkingUpdate
+                            ? null
+                            : () => _checkUpdates(force: true, manual: true),
+                        icon: _checkingUpdate
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(strokeWidth: 2))
+                            : const Icon(Icons.refresh, size: 16),
+                        label: const Text('Check for updates'),
+                      ),
+                    ],
+                  ),
                   Text(
                     _inviteMode
                         ? 'Codes are single-use and expire after 48 hours. Ask an admin for a new one if yours expired.'
