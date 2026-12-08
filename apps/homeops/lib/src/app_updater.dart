@@ -8,6 +8,12 @@ import 'package:path_provider/path_provider.dart';
 
 import 'update_check.dart';
 
+/// Last-resort relaunch invocation via a shell `exec` (replaces the shell
+/// with the app, avoiding any direct-exec/detached-spawn quirks). Only used
+/// when the `/usr/bin/homeops` launcher exists.
+(String, List<String>) restartShellFallback() =>
+    ('/bin/sh', ['-c', 'exec /usr/bin/homeops']);
+
 /// Executable paths to try when relaunching after a self-update, in order.
 /// Strips Linux's ` (deleted)` suffix from a replaced binary's resolved
 /// path, and prefers the stable `/usr/bin/homeops` launcher when present
@@ -184,6 +190,17 @@ class AppUpdater {
       try {
         await Process.start(exe, const [],
             mode: ProcessStartMode.detachedWithStdio);
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+        exit(0);
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    // Last resort: exec via a shell (different spawn path than direct exec).
+    if (Platform.isLinux && await File('/usr/bin/homeops').exists()) {
+      try {
+        final (exe, args) = restartShellFallback();
+        await Process.start(exe, args, mode: ProcessStartMode.detachedWithStdio);
         await Future<void>.delayed(const Duration(milliseconds: 350));
         exit(0);
       } catch (e) {

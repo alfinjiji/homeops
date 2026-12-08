@@ -4,6 +4,8 @@ import 'package:homeops/features/login_screen.dart';
 import 'package:homeops/src/api_client.dart';
 import 'package:homeops/src/theme.dart';
 import 'package:homeops/src/update_check.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 Future<void> _expandConnection(WidgetTester tester) async {
   await tester.tap(find.byTooltip('Edit server URL'));
@@ -166,6 +168,28 @@ void main() {
     final icon =
         tester.widget<Icon>(find.byIcon(Icons.home_work_outlined));
     expect(icon.color, kLink);
+  });
+
+  group('defaultTestConnection diagnostics', () {
+    test('names a non-HomeOps web server answering on the port', () async {
+      final client = MockClient((_) async => http.Response(
+          '<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN"><html><head><title>404 Not Found</title></head><body><h1>Not Found</h1><address>Apache/2.4.66 (Ubuntu) Server at 127.0.0.1 Port 8080</address></body></html>',
+          404));
+      final (ok, msg) =
+          await defaultTestConnection('http://127.0.0.1:8080', client: client);
+      expect(ok, isFalse);
+      expect(msg, contains('Something else is answering on this port'));
+      expect(msg, contains('HTTP_PORT'));
+    });
+
+    test('reports reachable with version for a real HomeOps /health', () async {
+      final client = MockClient((_) async => http.Response(
+          '{"status":"ok","db":"up","version":"0.1.8"}', 200));
+      final (ok, msg) =
+          await defaultTestConnection('http://127.0.0.1:18080', client: client);
+      expect(ok, isTrue);
+      expect(msg, contains('HomeOps 0.1.8'));
+    });
   });
 
   testWidgets('manual Check for updates while logged out finds a new release',

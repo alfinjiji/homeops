@@ -13,12 +13,24 @@ import 'update_banner.dart';
 
 /// Reachability probe for the server URL field: GET `<url>/health`.
 /// Returns (reachable, human-readable detail). Injectable in tests.
-Future<(bool, String)> defaultTestConnection(String url) async {
+/// A non-200 HTML answer (e.g. Apache's default 404 on a borrowed port)
+/// gets a named "something else is answering" diagnostic instead of a
+/// generic status code.
+Future<(bool, String)> defaultTestConnection(String url,
+    {http.Client? client}) async {
   final base = url.trim().replaceAll(RegExp(r'/$'), '');
   try {
-    final res =
-        await http.get(Uri.parse('$base/health')).timeout(const Duration(seconds: 5));
+    final uri = Uri.parse('$base/health');
+    final res = await (client?.get(uri) ?? http.get(uri))
+        .timeout(const Duration(seconds: 5));
     if (res.statusCode != 200) {
+      final body = res.body.toLowerCase();
+      if (body.contains('<html') || body.contains('<!doctype')) {
+        return (
+          false,
+          'Something else is answering on this port (HTTP ${res.statusCode}) — it isn’t a HomeOps server. Check the port matches your server’s HTTP_PORT setting.'
+        );
+      }
       return (false, 'Server responded ${res.statusCode} — is this a HomeOps server?');
     }
     final decoded = jsonDecode(res.body);
