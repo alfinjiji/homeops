@@ -4,6 +4,7 @@
 services:
   db:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-homeops}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in infra/.env}
@@ -21,6 +22,7 @@ services:
     build:
       context: ..
       dockerfile: services/api/Dockerfile
+    restart: unless-stopped
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-homeops}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-homeops}
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in infra/.env (min 16 chars)}
@@ -53,6 +55,7 @@ services:
 
   caddy:
     image: caddy:2-alpine
+    restart: unless-stopped
     environment:
       # Bind to your Tailscale IP here when available, e.g. HOST_BIND=100.x.y.z
       HOST_BIND: ${HOST_BIND:-0.0.0.0}
@@ -72,6 +75,7 @@ services:
   # kill at the proxy level (upstream ACL granularity) — HomeOps never calls it.
   docker-proxy:
     image: tecnativa/docker-socket-proxy:0.3.0
+    restart: unless-stopped
     environment:
       CONTAINERS: "1"
       SYSTEM: "1"

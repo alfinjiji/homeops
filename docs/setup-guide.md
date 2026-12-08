@@ -40,7 +40,7 @@ Edit `.env` in an editor (don't echo secrets into shell history). Fill in:
 |---|---|
 | `POSTGRES_PASSWORD` | `openssl rand -hex 24` — database password |
 | `JWT_SECRET` | `openssl rand -hex 32` — token signing secret (≥16 chars) |
-| `HTTP_PORT` | Free port on the host, default `8080` |
+| `HTTP_PORT` | Free port on the host, default `8080`. If that port is already taken (e.g. Apache), pick another such as `18080` and use the same port in the app's Server URL |
 | `HOST_BIND` | `0.0.0.0` for LAN, or your Tailscale IP (`100.x.y.z`) to bind VPN-only |
 | `HOMEOPS_TIMEZONE` | e.g. `Asia/Kolkata` |
 | `HOMEOPS_CURRENCY` | e.g. `INR` |
@@ -60,6 +60,26 @@ curl http://127.0.0.1:8080/health # {"status":"ok","db":"up","version":"0.1.x"} 
 
 If the API logs errors, `docker compose logs api db` shows why (usually a
 missing/wrong secret in `.env`).
+
+### Using this same machine as the server (all-in-one desk setup)
+
+Yes — the recommended simple setup is: **this PC runs both the Docker stack
+(step 2) and the app**. Nothing extra to install; the `db`, `api`, `caddy`
+and `docker-proxy` services have `restart: unless-stopped`, so the stack
+comes back after reboots/power cuts as long as Docker itself starts on boot
+and the PC stays awake (disable sleep/suspend on a laptop used this way).
+
+- **On this PC:** set the app's Server URL to `http://127.0.0.1:<HTTP_PORT>`
+  (your `.env` port — not necessarily 8080 if something else uses it).
+- **Other devices at home:** use the PC's LAN address instead, e.g.
+  `http://192.168.1.50:<HTTP_PORT>` (find it with `hostname -I` on the PC;
+  consider reserving that IP in your router so it doesn't change).
+  If a firewall is enabled, allow the port from your home LAN only, e.g.
+  `sudo ufw allow from 192.168.0.0/16 to any port <HTTP_PORT> proto tcp`.
+- **Away from home:** add Tailscale on this PC and your phone (step 4 table)
+  and use the `100.x.y.z` address / MagicDNS name instead of the LAN IP.
+
+Then create the first admin (step 3) and log in from here and/or there.
 
 ## 3. Create the first admin account (your login)
 
@@ -196,6 +216,7 @@ revoked). Admins cannot reset other people's passwords from the app.
 | Symptom | Check |
 |---|---|
 | `/health` unreachable from phone | Server URL port/IP, same Wi-Fi or VPN connected, `docker compose ps` healthy, no port-forward needed |
+| Test connection: “Something else is answering on this port” | Another service owns that port (e.g. Apache on 8080 — check with `ss -ltn`), or the app port ≠ server `HTTP_PORT`. Align them: either free the port or set `HTTP_PORT` in `infra/.env` to a free port, `docker compose up -d`, and enter that port in the app |
 | `invalid credentials` at login | Bootstrap ran? (step 3) Email typo? Reset via step 9 |
 | Invite says expired/invalid | Codes live 48 h and work once — admin generates a new one (step 6) |
 | App keeps asking to log in | Device clock skew, or another device reused an old refresh token (revokes that session family — log in again) |

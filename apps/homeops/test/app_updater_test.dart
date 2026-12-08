@@ -29,6 +29,14 @@ void main() {
     });
   });
 
+  group('restartShellFallback', () {
+    test('execs the installed launcher via sh -c', () {
+      final (exe, args) = restartShellFallback();
+      expect(exe, '/bin/sh');
+      expect(args, ['-c', 'exec /usr/bin/homeops']);
+    });
+  });
+
   group('parseSha256Sums', () {
     test('parses hashes and filenames, skips junk lines', () {
       final invalid = 'a' * 63;
