@@ -440,5 +440,65 @@ void main() {
       });
       expect(newEmailLogin.$1, 200);
     });
+
+    test('audit regressions: input errors, pagination, snooze, last admin, reconnect',
+        () async {
+      final bad = await call('GET', '/bills/not-a-uuid', token: adminToken);
+      expect(bad.$1, 422, reason: bad.$2.toString());
+      final badType = await call('POST', '/grocery-items', token: adminToken, body: {
+        'name': 'T', 'location': 'pantry', 'unit': 'x', 'quantity': '2',
+      });
+      expect(badType.$1, 422);
+      final badDate = await call('POST', '/grocery-items', token: adminToken, body: {
+        'name': 'T', 'location': 'pantry', 'unit': 'x', 'expiry_date': '2026-02-30',
+      });
+      expect(badDate.$1, 422);
+
+      for (var i = 0; i < 3; i++) {
+        await call('POST', '/notes', token: adminToken, body: {'title': 'page $i'});
+      }
+      final first = await call('GET', '/notes?limit=2', token: adminToken);
+      expect((first.$2['items'] as List).length, 2);
+      expect(first.$2['next_cursor'], isNotNull);
+      final rest = await call(
+          'GET', '/notes?limit=2&cursor=${first.$2['next_cursor']}',
+          token: adminToken);
+      expect(rest.$2['items'] as List, isNotEmpty);
+
+      final created = await call('POST', '/reminders', token: adminToken, body: {
+        'title': 'wake me',
+        'scheduled_for': DateTime.now().toUtc().toIso8601String(),
+      });
+      final id = created.$2['id'] as String;
+      await runReminderTick(db);
+      final snoozed = await call('POST', '/reminders/$id/snooze',
+          token: adminToken, body: {'days': 1});
+      expect(snoozed.$1, 200);
+      await runReminderTick(db,
+          nowOverride: DateTime.now().add(const Duration(days: 2)));
+      final inbox = await call('GET', '/reminders?status=pending&limit=200',
+          token: adminToken);
+      expect((inbox.$2['items'] as List).map((r) => (r as Map)['id']), contains(id));
+      final deliveries = await db.query(
+          'SELECT 1 FROM notification_deliveries WHERE reminder_id=@r', {'r': id});
+      expect(deliveries, isNotEmpty, reason: 'snoozed reminder notifies again');
+
+      final admins = await call('GET', '/household/members', token: adminToken);
+      final me = (admins.$2['items'] as List)
+          .cast<Map>()
+          .firstWhere((m) => m['email'] == 'admin@home.test');
+      final others = (admins.$2['items'] as List).cast<Map>().where(
+          (m) => m['role'] == 'admin' && m['id'] != me['id']);
+      if (others.isEmpty) {
+        final demote = await call('PATCH', '/household/members/${me['id']}',
+            token: adminToken, body: {'role': 'member'});
+        expect(demote.$1, 422);
+      }
+
+      // A dropped database connection is reopened on the next request.
+      await db.close();
+      final health = await call('GET', '/health');
+      expect(health.$1, 200, reason: health.$2.toString());
+    });
   });
 }

@@ -134,9 +134,9 @@ class GroceryHandler {
     final name = reqString(b, 'name');
     final location = _location(b);
     final unit = reqString(b, 'unit');
-    final qty = (b['quantity'] as num?)?.toDouble() ?? 0;
+    final qty = optNum(b, 'quantity') ?? 0;
     if (qty < 0) throw ApiException.unprocessable('quantity must be >= 0');
-    final threshold = (b['low_stock_threshold'] as num?)?.toDouble();
+    final threshold = optNum(b, 'low_stock_threshold');
     if (threshold != null && threshold < 0) {
       throw ApiException.unprocessable('low_stock_threshold must be >= 0');
     }
@@ -204,7 +204,7 @@ class GroceryHandler {
     if (b.containsKey('unit')) setField('unit', reqString(b, 'unit'), 'unit');
     if (b.containsKey('notes')) setField('notes', optString(b, 'notes'), 'notes');
     if (b.containsKey('low_stock_threshold')) {
-      final t = (b['low_stock_threshold'] as num?)?.toDouble();
+      final t = optNum(b, 'low_stock_threshold');
       if (t != null && t < 0) throw ApiException.unprocessable('threshold must be >= 0');
       setField('low_stock_threshold', t, 'thr');
     }
@@ -232,7 +232,8 @@ class GroceryHandler {
       // Keep the earliest batch in sync with the item-level expiry patch.
       final batch = await db.queryOne('''
         SELECT id FROM grocery_batches WHERE grocery_item_id=@i
-        ORDER BY expiry_date ASC NULLS LAST, purchased_at ASC LIMIT 1
+        ORDER BY (quantity > 0) DESC, expiry_date ASC NULLS LAST, purchased_at ASC
+        LIMIT 1
       ''', {'i': id});
       if (batch != null) {
         await db.query('UPDATE grocery_batches SET expiry_date=@e WHERE id=@bid',
@@ -305,8 +306,8 @@ class GroceryHandler {
       // Offline-sync idempotency: a retried queued op returns the original
       // movement instead of applying the delta twice.
       final existing = await tx.queryOne(
-          'SELECT * FROM stock_movements WHERE client_op_id=@op',
-          {'op': clientOpId});
+          'SELECT * FROM stock_movements WHERE client_op_id=@op AND grocery_item_id=@i',
+          {'op': clientOpId, 'i': itemId});
       if (existing != null) return existing;
     }
     final before = asDouble(item['quantity']) ?? 0;
@@ -341,6 +342,8 @@ class GroceryHandler {
       } else {
         batch = await tx.queryOne('''
           SELECT * FROM grocery_batches WHERE grocery_item_id=@i
+            AND quantity > 0
+            AND (expiry_date IS NULL OR expiry_date >= current_date)
           ORDER BY expiry_date DESC NULLS LAST, purchased_at DESC
           LIMIT 1 FOR UPDATE
         ''', {'i': itemId});
@@ -378,7 +381,9 @@ class GroceryHandler {
             'UPDATE grocery_batches SET quantity=quantity-@q WHERE id=@bid',
             {'q': take, 'bid': bid});
         slices.add((batchId: bid, qty: take));
-        remaining -= take;
+        // Stay on the column's 3 decimals so float residue never spills
+        // into another batch.
+        remaining = ((remaining - take) * 1000).round() / 1000;
       }
       if (remaining > 0.0000001) {
         throw ApiException.unprocessable('quantity cannot go below 0');
@@ -428,11 +433,11 @@ class GroceryHandler {
     final hid = await resolveHousehold(auth, user, b['household_id']?.toString());
     final today = await _today(hid);
     await _item(id, hid);
-    final deltaRaw = b['delta'];
-    if (deltaRaw is! num) {
+    final raw = optNum(b, 'delta');
+    if (raw == null) {
       throw ApiException.unprocessable('delta must be a number');
     }
-    final delta = deltaRaw.toDouble();
+    final delta = (raw * 1000).round() / 1000;
     if (delta == 0) throw ApiException.unprocessable('delta must be non-zero');
     final kind = reqString(b, 'kind');
     if (!{'restock', 'consume', 'adjust', 'expired', 'purchase'}.contains(kind)) {
@@ -552,7 +557,7 @@ class GroceryHandler {
       VALUES (@l,@g,@n,@q,@u,@by) RETURNING *
     ''', {
       'l': listId, 'g': giId, 'n': reqString(b, 'name'),
-      'q': (b['quantity_needed'] as num?)?.toDouble(),
+      'q': optNum(b, 'quantity_needed'),
       'u': optString(b, 'unit'), 'by': user.id,
     });
     return jsonOk(shoppingItemJson(row!), status: 201);
@@ -583,7 +588,7 @@ class GroceryHandler {
     }
     if (b.containsKey('quantity_needed')) {
       sets.add('quantity_needed=@q');
-      params['q'] = (b['quantity_needed'] as num?)?.toDouble();
+      params['q'] = optNum(b, 'quantity_needed');
     }
     if (sets.isEmpty) throw ApiException.badRequest('no fields to update');
     final rows = await db.query(
@@ -606,22 +611,26 @@ class GroceryHandler {
     if (giId == null) {
       throw ApiException.unprocessable('shopping item is not linked to a grocery item; use PATCH checked');
     }
-    final qty = (b['quantity'] as num?)?.toDouble() ??
+    final qty = optNum(b, 'quantity') ??
         asDouble(cur['quantity_needed']) ??
         1;
     if (qty <= 0) throw ApiException.unprocessable('quantity must be > 0');
     late Map<String, Object?> movement;
+    await _item(giId, hid);
     await db.transaction<void>((tx) async {
+      // Claim the item first: a double tap or retry must not add stock twice.
+      final claimed = await tx.query(
+          'UPDATE shopping_items SET checked=true, checked_by=@by, checked_at=now() WHERE id=@id AND NOT checked RETURNING id',
+          {'by': user.id, 'id': itemId});
+      if (claimed.isEmpty) {
+        throw ApiException.conflict('item is already checked off');
+      }
       movement = await applyAdjust(tx, giId, qty, 'purchase', user.id,
           note: 'restocked from shopping list',
           shoppingItemId: itemId,
           expiryDate: b['expiry_date'] == null
               ? null
               : parseBodyDate(b['expiry_date'], 'expiry_date'));
-      await tx.execute('''
-        UPDATE shopping_items SET checked=true, checked_by=@by, checked_at=now()
-        WHERE id=@id
-      ''', {'by': user.id, 'id': itemId});
     });
     return jsonOk({'movement': movementJson(movement), 'restocked': true});
   }
@@ -643,39 +652,49 @@ class GroceryHandler {
       throw ApiException.unprocessable(
           'No low-stock items right now — nothing was added');
     }
-    // Idempotent per day: an open 'Shopping' list created today blocks a dup.
-    final today = await _today(hid);
-    final existing = await db.queryOne('''
-      SELECT id FROM shopping_lists
-      WHERE household_id=@h AND name='Shopping' AND status='open'
-        AND created_at::date = @today
-      ORDER BY created_at DESC LIMIT 1
-    ''', {'h': hid, 'today': today});
-    if (existing != null) {
-      throw ApiException.conflict('open Shopping list already generated today');
-    }
+    // Add to the list already in use, so earlier items never drop out of
+    // view; only items not yet on it are added.
+    var created = <Object?>[];
     late String listId;
-    final created = <Object?>[];
+    late String listName;
     await db.transaction<void>((tx) async {
-      final lr = await tx.queryOne('''
+      var list = await tx.queryOne('''
+        SELECT * FROM shopping_lists WHERE household_id=@h AND status='open'
+        ORDER BY created_at DESC LIMIT 1 FOR UPDATE
+      ''', {'h': hid});
+      list ??= await tx.queryOne('''
         INSERT INTO shopping_lists(household_id, name) VALUES (@h,'Shopping') RETURNING *
       ''', {'h': hid});
-      listId = lr!['id'].toString();
+      listId = list!['id'].toString();
+      listName = list['name'].toString();
+      final present = await tx.query(
+          'SELECT grocery_item_id FROM shopping_items WHERE list_id=@l AND NOT checked AND grocery_item_id IS NOT NULL',
+          {'l': listId});
+      final onList = {for (final r in present) r['grocery_item_id'].toString()};
+      var added = 0;
       for (final it in low) {
+        if (onList.contains(it['id'].toString())) continue;
         final needed = (asDouble(it['low_stock_threshold']) ?? 0) -
             (asDouble(it['quantity']) ?? 0);
-        final ins = await tx.queryOne('''
+        await tx.queryOne('''
           INSERT INTO shopping_items(list_id, grocery_item_id, name, quantity_needed, unit, added_by)
-          VALUES (@l,@g,@n,@q,@u,@by) RETURNING *
+          VALUES (@l,@g,@n,@q,@u,@by) RETURNING id
         ''', {
           'l': listId, 'g': it['id'].toString(), 'n': it['name'],
           'q': needed > 0 ? needed : null, 'u': it['unit'], 'by': user.id,
         });
-        created.add(shoppingItemJson(ins!));
+        added++;
       }
+      if (added == 0) {
+        throw ApiException.conflict('Low-stock items are already on the list');
+      }
+      final all = await tx.query(
+          'SELECT * FROM shopping_items WHERE list_id=@l ORDER BY created_at',
+          {'l': listId});
+      created = all.map(shoppingItemJson).toList();
     });
     return jsonOk(
-        {'id': listId, 'name': 'Shopping', 'status': 'open', 'items': created},
+        {'id': listId, 'name': listName, 'status': 'open', 'items': created},
         status: 201);
   }
 

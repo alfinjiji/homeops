@@ -64,9 +64,10 @@ class HttpTelegramBot implements TelegramBot {
       final chat = msg?['chat'] as Map<String, Object?>?;
       final chatId = chat?['id'];
       final text = msg?['text'];
-      if (chatId is int && text is String) {
-        out.add(TelegramUpdate((m['update_id'] as num).toInt(), chatId, text));
-      }
+      // Stickers, photos etc. come through with empty text so the poll
+      // offset still moves past them.
+      out.add(TelegramUpdate((m['update_id'] as num).toInt(),
+          chatId is int ? chatId : 0, text is String ? text : ''));
     }
     return out;
   }

@@ -104,7 +104,11 @@ class HomeServerHandler {
     if (svc == null) throw ApiException.notFound('service not found');
     final project = svc['compose_project'].toString();
     final service = svc['service_name'].toString();
-    if (!dockerAllowListAllows(config.dockerAllowList, project, service)) {
+    // Allow-list entries name the plain service, even when stored qualified.
+    final plain = service.startsWith('$project/')
+        ? service.substring(project.length + 1)
+        : service;
+    if (!dockerAllowListAllows(config.dockerAllowList, project, plain)) {
       throw ApiException.unprocessable('service is not on the allow-list');
     }
     final target = (svc['container_name'] as String?) ?? service;

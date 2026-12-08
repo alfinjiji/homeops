@@ -15,10 +15,34 @@ class ServerPoller {
   ServerPoller(this.db, this.docker, this.config, {ServerAlerter? alerter})
       : alerter = alerter ?? ServerAlerter();
 
+  /// Services sharing a name across compose projects are stored as
+  /// `project/service`, so one never overwrites (or is acted on as) another.
+  List<ContainerInfo> _qualifyDuplicates(List<ContainerInfo> all) {
+    final projects = <String, Set<String>>{};
+    for (final c in all) {
+      projects.putIfAbsent(c.serviceName, () => {}).add(c.composeProject);
+    }
+    return [
+      for (final c in all)
+        (projects[c.serviceName]!.length < 2 || c.composeProject.isEmpty)
+            ? c
+            : ContainerInfo(
+                id: c.id,
+                name: c.name,
+                image: c.image,
+                status: c.status,
+                health: c.health,
+                composeProject: c.composeProject,
+                serviceName: '${c.composeProject}/${c.serviceName}',
+                running: c.running,
+              ),
+    ];
+  }
+
   Future<Map<String, Object?>> pollOnce({DateTime? nowOverride}) async {
     final now = (nowOverride ?? DateTime.now()).toUtc();
     try {
-      final containers = await docker.listContainers();
+      final containers = _qualifyDuplicates(await docker.listContainers());
       final hostRow = await db.queryOne('''
         INSERT INTO server_hosts(name, hostname, agent_last_seen_at)
         VALUES (@n,@h,@now)

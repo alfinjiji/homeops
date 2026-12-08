@@ -32,14 +32,18 @@ void main() {
               'result': [
                 {'update_id': 7, 'message': {'chat': {'id': 99}, 'text': '/link 123456'}},
                 {'update_id': 8, 'message': {'chat': {'id': 99}, 'text': 'hi'}},
-                {'update_id': 9, 'message': {'chat': {'id': 99}}}, // no text: skipped
+                {'update_id': 9, 'message': {'chat': {'id': 99}}}, // no text
               ]
             }),
             200);
       });
       final bot = HttpTelegramBot('TOK', client: client);
       final updates = await bot.pollUpdates(7);
-      expect(updates.length, 2);
+      // Non-text updates are returned with empty text, so the poll offset
+      // moves past them instead of re-fetching them forever.
+      expect(updates.length, 3);
+      expect(updates.last.updateId, 9);
+      expect(updates.last.text, isEmpty);
       expect(updates.first.text, '/link 123456');
       expect(updates.first.chatId, 99);
     });
