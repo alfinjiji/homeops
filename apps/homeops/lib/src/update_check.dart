@@ -155,27 +155,41 @@ class UpdateChecker {
   }
 }
 
-/// Startup/login-screen check with a 12h throttle persisted in the offline
-/// cache ('update_check' key): repeated launches within the window reuse
-/// the cached verdict instead of spending GitHub API quota. Manual checks
-/// pass `force: true`.
+/// Startup/login-screen check, throttled via the offline cache
+/// ('update_check' key) to protect GitHub API quota:
+///
+/// - Positive verdicts ("vX is available") are reused for up to 12h, but
+///   only if X is *still newer than the running version* — a cache entry
+///   in favour of a version you've since installed is ignored.
+/// - Negative verdicts ("nothing newer") are cached for only 30 minutes.
+///   Caching a null for 12h (the original behaviour) meant a check made
+///   minutes before a release published suppressed the banner for half a
+///   day — the bug this replaces.
+/// Manual checks pass `force: true`.
 Future<UpdateInfo?> checkForUpdateThrottled(
   String currentVersion, {
   OfflineCache? cache,
   bool force = false,
   UpdateChecker? checker,
 }) async {
-  const maxAge = Duration(hours: 12);
+  const positiveMaxAge = Duration(hours: 12);
+  const negativeMaxAge = Duration(minutes: 30);
   if (cache != null && !force) {
     final cached = await cache.read('update_check');
     final data = cached?.data;
-    if (cached != null &&
-        data is Map &&
-        DateTime.now().toUtc().difference(cached.fetchedAt.toUtc()) < maxAge) {
-      final info = data['info'];
-      return info is Map
-          ? UpdateInfo.fromJson(info.cast<String, dynamic>())
-          : null;
+    if (cached != null && data is Map) {
+      final age = DateTime.now().toUtc().difference(cached.fetchedAt.toUtc());
+      final infoJson = data['info'];
+      if (infoJson is Map) {
+        final info = UpdateInfo.fromJson(infoJson.cast<String, dynamic>());
+        if (compareVersions(info.latestVersion, currentVersion) > 0 &&
+            age < positiveMaxAge) {
+          return info;
+        }
+        // Stale or already-installed version: fall through to a fresh check.
+      } else if (age < negativeMaxAge) {
+        return null;
+      }
     }
   }
   final info = await (checker ?? UpdateChecker()).checkLatest(currentVersion);
