@@ -20,7 +20,9 @@ Future<void> main(List<String> args) async {
   await runMigrations(db, config.migrationsDir);
 
   final auth = AuthService(db, config);
-  if (config.bootstrapEmail != null && config.bootstrapPassword != null) {
+  // Compose passes unset variables as empty strings.
+  if ((config.bootstrapEmail?.trim().isNotEmpty ?? false) &&
+      (config.bootstrapPassword?.length ?? 0) >= 8) {
     final created = await auth.bootstrapIfEmpty(
       email: config.bootstrapEmail!,
       password: config.bootstrapPassword!,

@@ -42,8 +42,11 @@ class _ReceiptsSectionState extends State<ReceiptsSection> {
     _future = widget.api.getReceipts(widget.billId, widget.occurrenceId);
   }
 
-  void _reload() => setState(
-      () => _future = widget.api.getReceipts(widget.billId, widget.occurrenceId));
+  void _reload() {
+    setState(() {
+      _future = widget.api.getReceipts(widget.billId, widget.occurrenceId);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -62,43 +65,50 @@ class _ReceiptsSectionState extends State<ReceiptsSection> {
             }
             final items = snap.data ?? const <ReceiptFile>[];
             if (items.isEmpty) {
-              return const Text('No receipts attached to this payment yet.',
-                  style: TextStyle(color: kText2));
+              return Text(
+                'No receipts attached to the last payment yet.',
+                style: context.caption,
+              );
             }
-            return Card(
-              child: Column(
-                children: [
-                  for (var i = 0; i < items.length; i++) ...[
-                    if (i > 0) const Divider(height: 1),
-                    ListTile(
-                      leading: Icon(
-                          items[i].contentType == 'application/pdf'
-                              ? Icons.picture_as_pdf_outlined
-                              : Icons.image_outlined),
-                      title: Text(items[i].filename),
-                      subtitle: Text(
-                          '${items[i].contentType} · ${(items[i].sizeBytes / 1024).toStringAsFixed(0)} KB · ${formatDate(items[i].createdAt)}'),
-                      trailing: IconButton(
-                        icon: const Icon(Icons.delete_outline),
-                        tooltip: 'Delete receipt',
-                        onPressed: _busy ? null : () => _delete(items[i]),
-                      ),
-                      onTap: () => _view(items[i]),
+            return GroupCard(
+              children: [
+                for (var i = 0; i < items.length; i++)
+                  ListTile(
+                    leading: Icon(
+                      items[i].contentType == 'application/pdf'
+                          ? Icons.picture_as_pdf_outlined
+                          : Icons.image_outlined,
                     ),
-                  ],
-                ],
-              ),
+                    title: Text(items[i].filename),
+                    subtitle: Text(
+                      '${items[i].contentType == 'application/pdf' ? 'PDF' : 'Image'} · ${(items[i].sizeBytes / 1024).toStringAsFixed(0)} KB · ${formatDate(items[i].createdAt)}',
+                    ),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.delete_outline),
+                      tooltip: 'Delete receipt',
+                      onPressed: _busy ? null : () => _delete(items[i]),
+                    ),
+                    onTap: () => _view(items[i]),
+                  ),
+              ],
             );
           },
         ),
         const SizedBox(height: 10),
-        OutlinedButton.icon(
-          onPressed: _busy ? null : _attach,
-          icon: _busy
-              ? const SizedBox(
-                  width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-              : const Icon(Icons.attach_file),
-          label: const Text('Attach receipt (image or PDF, max 2 MB)'),
+        Wrap(
+          spacing: 12,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            OutlinedButton.icon(
+              onPressed: _busy ? null : _attach,
+              icon: _busy
+                  ? const BusyIndicator()
+                  : const Icon(Icons.attach_file, size: 18),
+              label: const Text('Attach receipt'),
+            ),
+            Text('Image or PDF, up to 2 MB', style: context.caption),
+          ],
         ),
       ],
     );
@@ -113,8 +123,8 @@ class _ReceiptsSectionState extends State<ReceiptsSection> {
     final ext = (file.extension ?? '').toLowerCase();
     final mime = _extMime[ext];
     if (mime == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Unsupported file type')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Unsupported file type')));
       return;
     }
     setState(() => _busy = true);
@@ -133,8 +143,9 @@ class _ReceiptsSectionState extends State<ReceiptsSection> {
       _reload();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Upload failed: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Upload failed. ${friendlyError(e)}')),
+        );
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -154,45 +165,44 @@ class _ReceiptsSectionState extends State<ReceiptsSection> {
               ? Image.memory(Uint8List.fromList(bytes), fit: BoxFit.contain)
               : Text(
                   'PDF receipt (${(bytes.length / 1024).toStringAsFixed(0)} KB). Preview isn’t available in-app for PDFs; the file is stored on your HomeOps server.',
-                  style: const TextStyle(color: kText2)),
+                  style: context.caption,
+                ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(context), child: const Text('Close')),
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close'),
+            ),
           ],
         ),
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Could not open receipt: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Could not open receipt. ${friendlyError(e)}'),
+          ),
+        );
       }
     }
   }
 
   Future<void> _delete(ReceiptFile r) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Delete receipt?'),
-        content: Text('“${r.filename}” will be removed from the server.'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel')),
-          FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Delete')),
-        ],
-      ),
+    final ok = await confirmDialog(
+      context,
+      title: 'Delete receipt?',
+      message: '“${r.filename}” will be removed from the server.',
+      actionLabel: 'Delete',
+      destructive: true,
     );
-    if (ok != true || !mounted) return;
+    if (!ok || !mounted) return;
     try {
       await widget.api.deleteReceipt(r.id);
       _reload();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Could not delete: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not delete. ${friendlyError(e)}')),
+        );
       }
     }
   }

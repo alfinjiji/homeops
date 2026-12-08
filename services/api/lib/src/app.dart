@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:postgres/postgres.dart' show ServerException;
 import 'package:shelf/shelf.dart';
 
 import 'auth_service.dart';
@@ -49,10 +50,26 @@ class HomeOpsApp {
       return _cors(res);
     } on ApiException catch (e) {
       return _cors(problem(e));
+    } on ServerException catch (e, st) {
+      final mapped = _fromDatabase(e);
+      if (mapped != null) return _cors(problem(mapped));
+      stderr.writeln('database error: $e\n$st');
+      return _cors(problem(ApiException.internal('internal error')));
     } catch (e, st) {
       stderr.writeln('unhandled: $e\n$st');
       return _cors(problem(ApiException.internal('internal error')));
     }
+  }
+
+  /// SQLSTATE class 22 (bad value, e.g. a non-uuid id) and class 23
+  /// (constraint violation) come from request data.
+  ApiException? _fromDatabase(ServerException e) {
+    final code = e.code ?? '';
+    if (code == '23505') return ApiException.conflict('already exists');
+    if (code.startsWith('22') || code.startsWith('23')) {
+      return ApiException.unprocessable('invalid value in request');
+    }
+    return null;
   }
 
   Response _cors(Response r) => r.change(headers: {

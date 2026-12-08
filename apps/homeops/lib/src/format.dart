@@ -55,7 +55,7 @@ DateTime? parseDateOnly(Object? v) {
 
 DateTime? parseDateTime(Object? v) {
   if (v is! String || v.isEmpty) return null;
-  return DateTime.tryParse(v);
+  return DateTime.tryParse(v)?.toLocal();
 }
 
 String isoDate(DateTime d) => Dates.toIsoDate(d);

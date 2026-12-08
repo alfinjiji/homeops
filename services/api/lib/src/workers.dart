@@ -32,6 +32,17 @@ Future<Map<String, Object?>> runReminderTick(
     return rows.isNotEmpty;
   }
 
+  // Snoozed reminders whose time has come return to the inbox, and their
+  // delivery rows are cleared so they notify again.
+  await db.query('''
+    WITH woken AS (
+      UPDATE reminders SET status='pending', scheduled_for=snoozed_until, snoozed_until=NULL
+      WHERE status='snoozed' AND snoozed_until <= @now
+      RETURNING id
+    )
+    DELETE FROM notification_deliveries WHERE reminder_id IN (SELECT id FROM woken)
+  ''', {'now': now});
+
   final households = await db.query('SELECT id, timezone FROM households');
   for (final h in households) {
     final hid = h['id'].toString();
@@ -118,6 +129,11 @@ Future<Map<String, Object?>> runReminderTick(
         AND low_stock_threshold IS NOT NULL AND quantity < low_stock_threshold
     ''', {'h': hid});
     for (final it in low) {
+      // One open reminder per item is enough.
+      final open = await db.queryOne(
+          "SELECT id FROM reminders WHERE grocery_item_id=@i AND kind='low_stock' AND status<>'done' LIMIT 1",
+          {'i': it['id'].toString()});
+      if (open != null) continue;
       final lastMv = await db.queryOne('''
         SELECT id FROM stock_movements WHERE grocery_item_id=@i
         ORDER BY created_at DESC LIMIT 1
@@ -144,11 +160,13 @@ Future<Map<String, Object?>> runReminderTick(
   }
 
   // --- delivery pass ---
+  // Already-delivered rows are excluded, otherwise 100 old open reminders
+  // would fill the batch forever and nothing new would be sent.
   final due = await db.query('''
-    SELECT * FROM reminders
-    WHERE status='pending' AND scheduled_for <= @now
-       OR status='snoozed' AND snoozed_until <= @now
-    ORDER BY scheduled_for LIMIT 100
+    SELECT * FROM reminders r
+    WHERE r.status='pending' AND r.scheduled_for <= @now
+      AND NOT EXISTS (SELECT 1 FROM notification_deliveries d WHERE d.reminder_id=r.id)
+    ORDER BY r.scheduled_for LIMIT 100
   ''', {'now': now});
   for (final r in due) {
     final hid = r['household_id'].toString();
@@ -156,7 +174,8 @@ Future<Map<String, Object?>> runReminderTick(
     final assigned = r['assigned_to']?.toString();
     if (assigned != null) {
       final u = await db.queryOne(
-          'SELECT id, telegram_chat_id, email FROM users WHERE id=@id', {'id': assigned});
+          'SELECT id, telegram_chat_id, email FROM users WHERE id=@id AND is_active',
+          {'id': assigned});
       recipients = u == null ? [] : [u];
     } else {
       recipients = await db.query('''
@@ -263,6 +282,8 @@ Future<Map<String, Object?>> runReminderTick(
   return {'created': created, 'delivered': delivered, 'due_checked': due.length};
 }
 
+final _linkLimiter = RateLimiter(maxAttempts: 5);
+
 /// Handles one poll batch: `/link <code>` and `/start`. Returns next offset.
 Future<int> processTelegramUpdates(Db db, TelegramBot bot, int offset) async {
   final updates = await bot.pollUpdates(offset);
@@ -275,6 +296,11 @@ Future<int> processTelegramUpdates(Db db, TelegramBot bot, int offset) async {
         final code = text.length > 5 ? text.substring(5).trim() : '';
         if (code.isEmpty) {
           await bot.sendMessage(u.chatId, 'Usage: /link <6-digit code from HomeOps Settings>');
+          continue;
+        }
+        // 6-digit codes are guessable without a limit.
+        if (!_linkLimiter.allow('${u.chatId}', DateTime.now().toUtc())) {
+          await bot.sendMessage(u.chatId, 'Too many attempts. Try again later.');
           continue;
         }
         final user = await db.queryOne('''

@@ -31,7 +31,6 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen> {
   late Future<Dashboard> _future;
   late Future<List<Note>> _notesPreview;
-  String? _error;
 
   @override
   void initState() {
@@ -41,8 +40,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   void _load() {
     _future = widget.api.getDashboard();
-    _notesPreview = widget.api.getNotes();
-    _error = null;
+    _notesPreview = widget.api.getNotes().catchError((_) => <Note>[]);
     unawaited(_scheduleLocal());
   }
 
@@ -66,7 +64,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final today = DateTime.now();
+    final now = DateTime.now();
     return RefreshIndicator(
       onRefresh: _refresh,
       child: AsyncBody<Dashboard>(
@@ -83,169 +81,262 @@ class _DashboardScreenState extends State<DashboardScreen> {
           onAction: () => widget.onGo(AppScreen.bills),
         ),
         onRetry: () => setState(_load),
-        builder: (context, d) {
-          final todayLocal = d.today ?? today;
-          return ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              Text(
-                'Good ${today.hour < 12 ? 'morning' : today.hour < 17 ? 'afternoon' : 'evening'}',
-                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 2),
-              Text('HomeOps at a glance · ${formatDate(todayLocal)}',
-                  style: const TextStyle(color: kText3, fontSize: 13)),
-              const SizedBox(height: 14),
-              GridView.count(
-                crossAxisCount: MediaQuery.of(context).size.width >= 720 ? 4 : 2,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                crossAxisSpacing: 10,
-                mainAxisSpacing: 10,
-                childAspectRatio:
-                    MediaQuery.of(context).size.width >= 720 ? 2.2 : 1.7,
-                children: [
-                  _kpi('Overdue', d.count('overdue_bills'), kDanger),
-                  _kpi('Due this week', d.count('due_this_week'), null),
-                  _kpi('Expiring soon', d.count('expiring_soon') + d.count('expired_items'), null),
-                  _kpi('Low stock', d.count('low_stock_items'), null),
-                ],
-              ),
-              const SectionLabel('Needs attention'),
-              Card(
-                child: Column(
-                  children: [
-                    for (final o in d.upcomingBills.where((o) => o.isOverdue))
-                      ListTile(
-                        title: Text(o.billName ?? 'Bill'),
-                        subtitle: Text('Due ${formatDate(o.dueDate)} · ${dueLabel(o.dueDate, todayLocal)}'),
-                        trailing: Text(formatMoney(o.expectedCents, o.currency ?? 'INR'),
-                            style: const TextStyle(fontWeight: FontWeight.w600, color: kDanger)),
-                        onTap: () => widget.onOpenBill(o.billId),
-                      ),
-                    if (d.count('expiring_soon') + d.count('expired_items') > 0)
-                      ListTile(
-                        title: const Text('Groceries expiring'),
-                        subtitle: Text(
-                            '${d.count('expired_items')} expired · ${d.count('expiring_soon')} expiring soon'),
-                        trailing: const StatusPill(label: 'Check fridge', color: kWarn),
-                        onTap: () => widget.onGo(AppScreen.grocery),
-                      ),
-                    if (d.count('low_stock_items') > 0)
-                      ListTile(
-                        title: const Text('Low stock'),
-                        subtitle: Text('${d.count('low_stock_items')} item(s) below minimum'),
-                        trailing: const StatusPill(label: 'Pantry', color: kDanger),
-                        onTap: () => widget.onGo(AppScreen.grocery),
-                      ),
-                    if (d.count('open_reminders') > 0)
-                      ListTile(
-                        title: const Text('Open reminders'),
-                        subtitle: Text('${d.count('open_reminders')} waiting in your inbox'),
-                        onTap: () => widget.onGo(AppScreen.reminders),
-                      ),
-                  ],
-                ),
-              ),
-              if (d.upcomingBills.where((o) => !o.isOverdue).isNotEmpty) ...[
-                const SectionLabel('Due soon'),
-                Card(
-                  child: Column(
-                    children: [
-                      for (final o in d.upcomingBills.where((o) => !o.isOverdue))
-                        ListTile(
-                          title: Text(o.billName ?? 'Bill'),
-                          subtitle: Text(dueLabel(o.dueDate, todayLocal)),
-                          trailing: Text(formatMoney(o.expectedCents, o.currency ?? 'INR'),
-                              style: const TextStyle(fontWeight: FontWeight.w600)),
-                          onTap: () => widget.onOpenBill(o.billId),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-              if (d.recentPayments.isNotEmpty) ...[
-                const SectionLabel('Recent payments'),
-                Card(
-                  child: Column(
-                    children: [
-                      for (final o in d.recentPayments)
-                        ListTile(
-                          title: Text('${o.billName ?? 'Bill'} paid'),
-                          subtitle: Text(formatDate(o.paidAt)),
-                          trailing: Text(formatMoney(o.paidCents, o.currency ?? 'INR'),
-                              style: const TextStyle(fontWeight: FontWeight.w600)),
-                          onTap: () => widget.onOpenBill(o.billId),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-              const SectionLabel('Quick links'),
-              Row(
-                children: [
-                  Expanded(
-                    child: _quickLink(
-                      'Shopping list',
-                      () => widget.onGo(AppScreen.shopping),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _quickLink('Notes', () => widget.onGo(AppScreen.notes)),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              FutureBuilder<List<Note>>(
-                future: _notesPreview,
-                builder: (context, snap) {
-                  final notes = snap.data;
-                  if (notes == null || notes.isEmpty) return const SizedBox.shrink();
-                  final first = notes.firstWhere((n) => n.pinned, orElse: () => notes.first);
-                  return Text('Pinned note: ${first.title}',
-                      style: const TextStyle(color: kText3, fontSize: 13));
-                },
-              ),
-              if (_error != null) Text(_error!, style: const TextStyle(color: kDanger)),
-            ],
-          );
-        },
+        builder: (context, d) => _content(context, d, now),
       ),
     );
   }
 
-  Widget _kpi(String label, int n, Color? color) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text('$n',
-                style: TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.w600,
-                    color: color ?? Theme.of(context).colorScheme.onSurface)),
-            Text(label,
-                style: const TextStyle(color: kText3, fontSize: 13),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis),
-          ],
+  Widget _content(BuildContext context, Dashboard d, DateTime now) {
+    final colors = context.colors;
+    final today = d.today ?? now;
+    final greeting = now.hour < 12
+        ? 'morning'
+        : now.hour < 17
+        ? 'afternoon'
+        : 'evening';
+    final overdue = d.upcomingBills.where((o) => o.isOverdue).toList();
+    final upcoming = d.upcomingBills.where((o) => !o.isOverdue).toList();
+    final expired = d.count('expired_items');
+    final expiring = d.count('expiring_soon');
+    final low = d.count('low_stock_items');
+    final reminders = d.count('open_reminders');
+
+    final attention = <Widget>[
+      for (final o in overdue)
+        _row(
+          icon: Icons.receipt_long_outlined,
+          color: colors.danger,
+          title: o.billName ?? 'Bill',
+          subtitle:
+              'Due ${formatDate(o.dueDate)} · ${dueLabel(o.dueDate, today)}',
+          amount: formatMoney(o.expectedCents, o.currency ?? 'INR'),
+          amountColor: colors.danger,
+          onTap: () => widget.onOpenBill(o.billId),
         ),
+      if (expired + expiring > 0)
+        _row(
+          icon: Icons.schedule_outlined,
+          color: colors.warning,
+          title: 'Groceries expiring',
+          subtitle: '$expired expired · $expiring expiring soon',
+          onTap: () => widget.onGo(AppScreen.grocery),
+        ),
+      if (low > 0)
+        _row(
+          icon: Icons.inventory_2_outlined,
+          color: colors.warning,
+          title: 'Running low',
+          subtitle: '$low ${low == 1 ? 'item' : 'items'} below minimum',
+          onTap: () => widget.onGo(AppScreen.grocery),
+        ),
+      if (reminders > 0)
+        _row(
+          icon: Icons.notifications_outlined,
+          color: colors.info,
+          title: 'Open reminders',
+          subtitle: '$reminders waiting in your inbox',
+          onTap: () => widget.onGo(AppScreen.reminders),
+        ),
+    ];
+
+    final stats = [
+      _kpi(
+        'Overdue',
+        d.count('overdue_bills'),
+        Icons.error_outline,
+        colors.danger,
+        AppScreen.bills,
       ),
+      _kpi(
+        'Due this week',
+        d.count('due_this_week'),
+        Icons.event_outlined,
+        colors.info,
+        AppScreen.bills,
+      ),
+      _kpi(
+        'Expiring soon',
+        expiring + expired,
+        Icons.schedule_outlined,
+        colors.warning,
+        AppScreen.grocery,
+      ),
+      _kpi(
+        'Low stock',
+        low,
+        Icons.inventory_2_outlined,
+        colors.warning,
+        AppScreen.grocery,
+      ),
+    ];
+
+    return PageList(
+      children: [
+        PageHeader(
+          title: 'Good $greeting',
+          subtitle: 'Your household at a glance · ${formatDate(today)}',
+        ),
+        const SizedBox(height: 20),
+        LayoutBuilder(
+          builder: (context, c) {
+            final columns = c.maxWidth >= 640 ? 4 : 2;
+            final width = (c.maxWidth - 12 * (columns - 1)) / columns;
+            return Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                for (final s in stats) SizedBox(width: width, child: s),
+              ],
+            );
+          },
+        ),
+        const SectionLabel('Needs attention'),
+        GroupCard(
+          children: attention.isEmpty
+              ? [
+                  ListTile(
+                    leading: IconBadge(
+                      Icons.check_circle_outline,
+                      color: colors.success,
+                    ),
+                    title: const Text('All clear'),
+                    subtitle: const Text('Nothing is overdue or running low.'),
+                  ),
+                ]
+              : attention,
+        ),
+        if (upcoming.isNotEmpty) ...[
+          const SectionLabel('Due soon'),
+          GroupCard(
+            children: [
+              for (final o in upcoming)
+                _row(
+                  icon: Icons.event_outlined,
+                  color: colors.info,
+                  title: o.billName ?? 'Bill',
+                  subtitle:
+                      'Due ${formatDate(o.dueDate)} · ${dueLabel(o.dueDate, today)}',
+                  amount: formatMoney(o.expectedCents, o.currency ?? 'INR'),
+                  onTap: () => widget.onOpenBill(o.billId),
+                ),
+            ],
+          ),
+        ],
+        if (d.recentPayments.isNotEmpty) ...[
+          const SectionLabel('Recent payments'),
+          GroupCard(
+            children: [
+              for (final o in d.recentPayments)
+                _row(
+                  icon: Icons.check_circle_outline,
+                  color: colors.success,
+                  title: '${o.billName ?? 'Bill'} paid',
+                  subtitle: formatDate(o.paidAt),
+                  amount: formatMoney(o.paidCents, o.currency ?? 'INR'),
+                  onTap: () => widget.onOpenBill(o.billId),
+                ),
+            ],
+          ),
+        ],
+        const SectionLabel('Quick links'),
+        FutureBuilder<List<Note>>(
+          future: _notesPreview,
+          builder: (context, snap) {
+            final notes = snap.data ?? const <Note>[];
+            final pinned = notes.where((n) => n.pinned).firstOrNull;
+            return GroupCard(
+              children: [
+                ListTile(
+                  leading: const IconBadge(Icons.shopping_cart_outlined),
+                  title: const Text('Shopping list'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => widget.onGo(AppScreen.shopping),
+                ),
+                ListTile(
+                  leading: const IconBadge(Icons.note_alt_outlined),
+                  title: const Text('Notes'),
+                  subtitle: pinned == null
+                      ? null
+                      : Text(
+                          'Pinned: ${pinned.title}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => widget.onGo(AppScreen.notes),
+                ),
+              ],
+            );
+          },
+        ),
+      ],
     );
   }
 
-  Widget _quickLink(String title, VoidCallback onTap) {
+  Widget _row({
+    required IconData icon,
+    required Color color,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+    String? amount,
+    Color? amountColor,
+  }) {
+    return ListTile(
+      leading: IconBadge(icon, color: color),
+      title: Text(title),
+      subtitle: Text(subtitle),
+      trailing: amount == null
+          ? const Icon(Icons.chevron_right)
+          : Text(
+              amount,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: amountColor,
+              ),
+            ),
+      onTap: onTap,
+    );
+  }
+
+  /// Stat tile. The number only takes the status colour when non-zero, so
+  /// "0 overdue" does not read as an alarm.
+  Widget _kpi(
+    String label,
+    int n,
+    IconData icon,
+    Color color,
+    AppScreen target,
+  ) {
     return Card(
       child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: onTap,
+        onTap: () => widget.onGo(target),
         child: Padding(
           padding: const EdgeInsets.all(14),
-          child: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              IconBadge(icon, color: n > 0 ? color : null),
+              const SizedBox(height: 12),
+              Text(
+                '$n',
+                style: TextStyle(
+                  fontSize: 26,
+                  height: 1.1,
+                  fontWeight: FontWeight.w700,
+                  color: n > 0 ? color : null,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                style: context.caption,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
         ),
       ),
     );

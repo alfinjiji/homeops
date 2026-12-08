@@ -57,6 +57,11 @@ class Config {
     if (db == null || db.isEmpty) {
       throw StateError('DATABASE_URL must be set');
     }
+    String? set(String key) {
+      final v = env[key];
+      return v == null || v.isEmpty ? null : v;
+    }
+
     return Config(
       databaseUrl: db,
       jwtSecret: jwt,
@@ -74,11 +79,11 @@ class Config {
       dockerHostName: env['DOCKER_HOST_NAME'] ?? 'home-server',
       dockerDiskAlertBytes:
           int.tryParse(env['DOCKER_DISK_ALERT_BYTES'] ?? '') ?? 0,
-      smtpHost: env['SMTP_HOST'],
+      smtpHost: set('SMTP_HOST'),
       smtpPort: int.tryParse(env['SMTP_PORT'] ?? '') ?? 587,
-      smtpUser: env['SMTP_USER'],
-      smtpPassword: env['SMTP_PASSWORD'],
-      smtpFrom: env['SMTP_FROM'] ?? 'homeops@localhost',
+      smtpUser: set('SMTP_USER'),
+      smtpPassword: set('SMTP_PASSWORD'),
+      smtpFrom: set('SMTP_FROM') ?? 'homeops@localhost',
       receiptsDir: env['RECEIPTS_DIR'] ?? '/data/receipts',
     );
   }

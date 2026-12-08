@@ -18,8 +18,23 @@ Response problem(ApiException e) => Response(
       body: e.encode(),
     );
 
+/// Largest accepted request body: a 2 MB receipt grows by a third as base64.
+const maxBodyBytes = 4 * 1024 * 1024;
+
 Future<Map<String, Object?>> readJsonBody(Request req) async {
-  final text = await req.readAsString();
+  final bytes = <int>[];
+  await for (final chunk in req.read()) {
+    bytes.addAll(chunk);
+    if (bytes.length > maxBodyBytes) {
+      throw const ApiException(413, 'too_large', 'request body is too large');
+    }
+  }
+  final String text;
+  try {
+    text = utf8.decode(bytes);
+  } catch (_) {
+    throw ApiException.badRequest('request body must be UTF-8');
+  }
   if (text.trim().isEmpty) return {};
   Object? decoded;
   try {
@@ -66,6 +81,16 @@ int? optInt(Map<String, Object?> b, String key) {
   return v;
 }
 
+/// Optional finite number within the range the numeric(12,3) columns hold.
+double? optNum(Map<String, Object?> b, String key) {
+  final v = b[key];
+  if (v == null) return null;
+  if (v is! num || !v.isFinite || v.abs() >= 1e9) {
+    throw ApiException.unprocessable('$key must be a number', {key: 'invalid'});
+  }
+  return v.toDouble();
+}
+
 bool optBool(Map<String, Object?> b, String key, bool def) {
   final v = b[key];
   if (v == null) return def;
@@ -88,6 +113,7 @@ class Page {
       try {
         final padded = cursor + '=' * ((4 - cursor.length % 4) % 4);
         offset = int.parse(utf8.decode(base64Url.decode(padded)));
+        if (offset < 0) throw const FormatException('negative offset');
       } catch (_) {
         throw ApiException.badRequest('invalid cursor');
       }
@@ -96,9 +122,10 @@ class Page {
   }
 
   Map<String, Object?> envelope(List<Object?> items, int totalFetched) {
-    final nextOffset = offset + items.length;
-    final hasMore = totalFetched > items.length; // caller fetches limit+1
+    // Callers fetch limit+1 rows; the extra one only signals another page.
+    final hasMore = items.length > limit;
     final trimmed = hasMore ? items.sublist(0, limit) : items;
+    final nextOffset = offset + limit;
     return {
       'items': trimmed,
       'next_cursor': hasMore
@@ -147,7 +174,15 @@ DateTime parseBodyDate(Object? v, String key) {
     throw ApiException.unprocessable('$key must be a yyyy-MM-dd date', {key: 'invalid'});
   }
   try {
-    return Dates.parseDate(v);
+    final parsed = Dates.parseDate(v);
+    // Reject roll-overs such as 2026-02-30 → 2 March.
+    final parts = v.split('-').map(int.parse).toList();
+    if (parsed.year != parts[0] ||
+        parsed.month != parts[1] ||
+        parsed.day != parts[2]) {
+      throw const FormatException('no such date');
+    }
+    return parsed;
   } catch (_) {
     throw ApiException.unprocessable('$key must be a yyyy-MM-dd date', {key: 'invalid'});
   }

@@ -50,218 +50,254 @@ class _ServerScreenState extends State<ServerScreen> {
   @override
   Widget build(BuildContext context) {
     return AsyncBody<_ServerData>(
-        future: _future,
-        isEmpty: (d) => d.services.isEmpty,
-        empty: const EmptyState(
-          icon: Icons.dns_outlined,
-          title: 'No server snapshots yet',
-          message:
-              'The API polls Docker every 30 seconds via docker-socket-proxy. If this stays empty, check DOCKER_API_URL and the proxy service.',
-        ),
-        onRetry: _reload,
-        builder: (context, data) {
-          final anyStale = data.services.any((s) => s.stale) ||
-              data.hosts.any((h) => h.stale);
-          final byHost = <String, List<ServerService>>{};
-          for (final s in data.services) {
-            byHost.putIfAbsent(s.hostName, () => []).add(s);
-          }
-          return ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              Row(
-                children: [
-                  const Expanded(
-                    child: Text('Home server',
-                        style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
-                  ),
-                  TextButton.icon(
-                    onPressed: _reload,
-                    icon: const Icon(Icons.refresh),
-                    label: const Text('Refresh'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 2),
-              Text(
-                _isAdmin
-                    ? 'Docker services on your host. Start/stop/restart is admin-only and audited.'
-                    : 'Docker services on your host (read-only for members).',
-                style: const TextStyle(color: kText3, fontSize: 13),
-              ),
-              if (anyStale) ...[
-                const SizedBox(height: 12),
-                const Card(
-                  child: ListTile(
-                    leading: Icon(Icons.warning_amber_outlined, color: kWarn),
-                    title: Text('Snapshot is stale'),
-                    subtitle: Text(
-                        'The poller has not reported recently — docker-socket-proxy or the API may be down. Showing the last known state.'),
-                  ),
+      future: _future,
+      isEmpty: (d) => d.services.isEmpty,
+      empty: const EmptyState(
+        icon: Icons.dns_outlined,
+        title: 'No server snapshots yet',
+        message: 'The API polls Docker every 30 seconds via docker-socket-proxy. If this stays empty, check DOCKER_API_URL and the proxy service.',
+      ),
+      onRetry: _reload,
+      builder: (context, data) {
+        final anyStale =
+            data.services.any((s) => s.stale) || data.hosts.any((h) => h.stale);
+        final byHost = <String, List<ServerService>>{};
+        for (final s in data.services) {
+          byHost.putIfAbsent(s.hostName, () => []).add(s);
+        }
+        final down = data.services.where((s) => s.isDown).length;
+        return PageList(
+          children: [
+            PageHeader(
+              title: 'Home server',
+              subtitle: _isAdmin
+                  ? 'Docker services on your host. Actions are admin-only and audited.'
+                  : 'Docker services on your host (read-only for members).',
+              actions: [
+                IconButton.outlined(
+                  onPressed: _reload,
+                  tooltip: 'Refresh',
+                  icon: const Icon(Icons.refresh),
                 ),
               ],
-              for (final entry in byHost.entries) ...[
-                SectionLabel(entry.key),
-                Card(
-                  child: Column(
-                    children: [
-                      for (var i = 0; i < entry.value.length; i++) ...[
-                        if (i > 0) const Divider(height: 1),
-                        _tile(entry.value[i]),
-                      ],
-                    ],
+            ),
+            const SizedBox(height: 14),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: StatusPill(
+                label: down > 0
+                    ? '$down of ${data.services.length} need attention'
+                    : data.services.length == 1
+                    ? '1 service healthy'
+                    : 'All ${data.services.length} services healthy',
+                color: down == 0
+                    ? context.colors.success
+                    : context.colors.danger,
+              ),
+            ),
+            if (anyStale) ...[
+              const SizedBox(height: 12),
+              Card(
+                child: ListTile(
+                  leading: IconBadge(
+                    Icons.warning_amber_outlined,
+                    color: context.colors.warning,
+                  ),
+                  title: const Text('Snapshot is stale'),
+                  subtitle: const Text(
+                    'The poller has not reported recently — docker-socket-proxy or the API may be down. Showing the last known state.',
                   ),
                 ),
-              ],
+              ),
             ],
-          );
-        },
+            for (final entry in byHost.entries) ...[
+              SectionLabel(entry.key),
+              GroupCard(children: entry.value.map(_tile).toList()),
+            ],
+          ],
+        );
+      },
     );
   }
 
   Widget _tile(ServerService s) {
+    final colors = context.colors;
     final busy = _busyService == s.serviceName;
     final statusColor = s.isDown
-        ? kDanger
+        ? colors.danger
         : s.health == 'healthy'
-            ? kSuccess
-            : kText2;
+        ? colors.success
+        : colors.info;
     final statusLabel = s.health == 'unhealthy'
         ? 'Unhealthy'
         : s.isRunning
-            ? 'Running'
-            : s.status;
+        ? 'Running'
+        : s.status.isEmpty
+        ? 'Unknown'
+        : s.status[0].toUpperCase() + s.status.substring(1);
     final memLabel = s.memBytes == null
         ? null
         : '${(s.memBytes! / (1024 * 1024)).toStringAsFixed(0)} MB';
+    final danger = TextButton.styleFrom(
+      foregroundColor: Theme.of(context).colorScheme.error,
+    );
     return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-      child: Column(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(s.serviceName,
-                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
-              ),
-              StatusPill(label: statusLabel, color: statusColor),
-              if (s.stale) ...[
-                const SizedBox(width: 6),
-                const StatusPill(label: 'Stale', color: kWarn),
-              ],
-            ],
-          ),
-          const SizedBox(height: 2),
-          Text(
-            [
-              if (s.composeProject.isNotEmpty) s.composeProject,
-              if (s.image != null) s.image!,
-              if (s.cpuPercent != null) '${s.cpuPercent!.toStringAsFixed(0)}% CPU',
-              if (memLabel != null) memLabel,
-              if (s.snapshotAt != null) 'snapshot ${formatDate(s.snapshotAt)}',
-            ].join(' · '),
-            style: const TextStyle(color: kText3, fontSize: 13),
-          ),
-          if (_isAdmin)
-            Row(
+          IconBadge(Icons.dns_outlined, color: statusColor),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (s.isRunning) ...[
-                  TextButton(
-                    onPressed: busy ? null : () => _confirm(s, 'restart'),
-                    child: const Text('Restart'),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        s.serviceName,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 15,
+                        ),
+                      ),
+                    ),
+                    StatusPill(label: statusLabel, color: statusColor),
+                    if (s.stale) ...[
+                      const SizedBox(width: 6),
+                      StatusPill(label: 'Stale', color: colors.warning),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  [
+                    if (s.composeProject.isNotEmpty) s.composeProject,
+                    if (s.image != null) s.image!,
+                    if (s.cpuPercent != null)
+                      '${s.cpuPercent!.toStringAsFixed(0)}% CPU',
+                    if (memLabel != null) memLabel,
+                    if (s.snapshotAt != null)
+                      'snapshot ${formatDate(s.snapshotAt)}',
+                  ].join(' · '),
+                  style: context.caption,
+                ),
+                if (_isAdmin) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (s.isRunning) ...[
+                        OutlinedButton.icon(
+                          onPressed: busy ? null : () => _confirm(s, 'restart'),
+                          icon: const Icon(Icons.restart_alt, size: 18),
+                          label: const Text('Restart'),
+                        ),
+                        TextButton.icon(
+                          style: danger,
+                          onPressed: busy ? null : () => _confirm(s, 'stop'),
+                          icon: const Icon(
+                            Icons.stop_circle_outlined,
+                            size: 18,
+                          ),
+                          label: const Text('Stop'),
+                        ),
+                      ] else
+                        FilledButton.icon(
+                          onPressed: busy ? null : () => _confirm(s, 'start'),
+                          icon: const Icon(Icons.play_arrow, size: 18),
+                          label: const Text('Start'),
+                        ),
+                      if (busy) const BusyIndicator(),
+                    ],
                   ),
-                  TextButton(
-                    onPressed: busy ? null : () => _confirm(s, 'stop'),
-                    child: const Text('Stop'),
-                  ),
-                ] else
-                  TextButton(
-                    onPressed: busy ? null : () => _confirm(s, 'start'),
-                    child: const Text('Start'),
-                  ),
-                if (busy) ...[
-                  const SizedBox(width: 8),
-                  const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2)),
                 ],
               ],
             ),
+          ),
         ],
       ),
     );
   }
 
   Future<void> _confirm(ServerService s, String action) async {
-    bool ok;
+    final bool ok;
     if (action == 'start') {
-      ok = await showDialog<bool>(
-            context: context,
-            builder: (_) => AlertDialog(
-              title: Text('Start ${s.serviceName}?'),
-              content: const Text('This starts the container on your home server.'),
-              actions: [
-                TextButton(
-                    onPressed: () => Navigator.pop(context, false),
-                    child: const Text('Cancel')),
-                FilledButton(
-                    onPressed: () => Navigator.pop(context, true),
-                    child: const Text('Start')),
-              ],
-            ),
-          ) ??
-          false;
+      ok = await confirmDialog(
+        context,
+        title: 'Start ${s.serviceName}?',
+        message: 'This starts the container on your home server.',
+        actionLabel: 'Start',
+      );
     } else {
-      final ctrl = TextEditingController();
-      ok = await showDialog<bool>(
+      // Stop/restart require typing the service name; the action stays
+      // disabled until it matches.
+      final verb = action == 'stop' ? 'Stop' : 'Restart';
+      var typed = '';
+      ok =
+          await showDialog<bool>(
             context: context,
-            builder: (_) => AlertDialog(
-              title: Text('${action == 'stop' ? 'Stop' : 'Restart'} ${s.serviceName}?'),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Type the service name to confirm.'),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: ctrl,
-                    decoration: InputDecoration(hintText: s.serviceName),
-                    autofocus: true,
+            builder: (_) => StatefulBuilder(
+              builder: (context, setLocal) {
+                final matches = typed.trim() == s.serviceName;
+                return AlertDialog(
+                  title: Text('$verb ${s.serviceName}?'),
+                  content: DialogBody(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Type “${s.serviceName}” to confirm.'),
+                        const SizedBox(height: 12),
+                        TextField(
+                          autofocus: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Service name',
+                          ),
+                          onChanged: (v) => setLocal(() => typed = v),
+                          onSubmitted: (v) {
+                            if (v.trim() == s.serviceName) {
+                              Navigator.pop(context, true);
+                            }
+                          },
+                        ),
+                      ],
+                    ),
                   ),
-                ],
-              ),
-              actions: [
-                TextButton(
-                    onPressed: () => Navigator.pop(context, false),
-                    child: const Text('Cancel')),
-                FilledButton(
-                  onPressed: () =>
-                      Navigator.pop(context, ctrl.text.trim() == s.serviceName),
-                  child: Text(action == 'stop' ? 'Stop' : 'Restart'),
-                ),
-              ],
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(context, false),
+                      child: const Text('Cancel'),
+                    ),
+                    FilledButton(
+                      style: matches ? dangerButtonStyle(context) : null,
+                      onPressed: matches
+                          ? () => Navigator.pop(context, true)
+                          : null,
+                      child: Text(verb),
+                    ),
+                  ],
+                );
+              },
             ),
           ) ??
           false;
-      if (!ok && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Service name didn’t match — cancelled.')));
-        return;
-      }
     }
     if (!ok || !mounted) return;
     setState(() => _busyService = s.serviceName);
     try {
-      await widget.api.serverAction(s.serviceName, action);
+      await widget.api.serverAction(s.id, action);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${s.serviceName}: $action requested')));
+        SnackBar(content: Text('${s.serviceName}: $action requested')),
+      );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Action failed: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Action failed. ${friendlyError(e)}')),
+      );
     } finally {
       if (mounted) {
         setState(() => _busyService = null);

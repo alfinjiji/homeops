@@ -218,7 +218,10 @@ class NotesRemindersHandler {
     if (raw is String && DateTime.tryParse(raw) != null) {
       until = DateTime.parse(raw).toUtc();
     } else {
-      final days = (b['days'] as num?)?.toInt() ?? 1;
+      final days = optNum(b, 'days')?.toInt() ?? 1;
+      if (days < 1 || days > 365) {
+        throw ApiException.unprocessable('days must be 1..365');
+      }
       until = DateTime.now().toUtc().add(Duration(days: days));
     }
     final rows = await db.query('''

@@ -1,3 +1,5 @@
+import 'package:homeops_shared/homeops_shared.dart';
+
 import 'format.dart';
 
 int? _i(Object? v) => v is int ? v : (v is num ? v.toInt() : int.tryParse('${v ?? ''}'));
@@ -36,7 +38,11 @@ class Occurrence {
   });
 
   bool get isPaid => status == 'paid';
-  bool get isOverdue => displayStatus == 'overdue';
+  /// A part-paid occurrence past its due date is still overdue.
+  bool get isOverdue =>
+      displayStatus == 'overdue' ||
+      (isPartial && Dates.isBeforeDate(dueDate, DateTime.now()));
+  bool get isPartial => status == 'partial';
 
   factory Occurrence.fromJson(Map<String, dynamic> j) => Occurrence(
         id: j['id'].toString(),

@@ -57,6 +57,21 @@ class OfflineCache {
     }
   }
 
+  /// Removes everything tied to the signed-in account (cached pages and
+  /// queued changes). Device settings and the update check survive.
+  Future<void> clearUserData() async {
+    const keep = {'settings.json', 'update_check.json'};
+    try {
+      await for (final f in (await _directory()).list()) {
+        if (f is File && !keep.contains(f.uri.pathSegments.last)) {
+          await f.delete();
+        }
+      }
+    } catch (_) {
+      // Best-effort: no cache directory means nothing to clear.
+    }
+  }
+
   // ---- queued stock adjustments ----
 
   Future<List<Map<String, dynamic>>> loadQueue() async {

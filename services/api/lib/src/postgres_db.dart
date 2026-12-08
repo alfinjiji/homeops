@@ -5,8 +5,10 @@ import 'db.dart';
 /// Postgres-backed [Db] using package:postgres 3.x.
 /// Named parameters in our SQL (`@name`) map to [Sql.named].
 class PostgresDb implements Db, RawExec {
-  final Connection _conn;
-  PostgresDb._(this._conn);
+  final String _url;
+  Connection _conn;
+  Future<Connection>? _reopening;
+  PostgresDb._(this._url, this._conn);
 
   static Future<PostgresDb> open(String url) async {
     // HomeOps DBs are on LAN/VPN without TLS termination at Postgres;
@@ -19,10 +21,22 @@ class PostgresDb implements Db, RawExec {
             .replace(queryParameters: {...uri.queryParameters, 'sslmode': 'disable'})
             .toString();
     final conn = await Connection.openFromUrl(effective);
-    return PostgresDb._(conn);
+    return PostgresDb._(effective, conn);
   }
 
   Future<void> close() => _conn.close();
+
+  /// The live connection, reopened if the database restarted or dropped it.
+  /// Concurrent callers share one reconnect attempt.
+  Future<Connection> _connection() async {
+    if (_conn.isOpen) return _conn;
+    final pending = _reopening ??= Connection.openFromUrl(_url);
+    try {
+      return _conn = await pending;
+    } finally {
+      _reopening = null;
+    }
+  }
 
   List<Map<String, Object?>> _rows(Result r) => r.map((row) {
         final m = row.toColumnMap();
@@ -48,19 +62,19 @@ class PostgresDb implements Db, RawExec {
 
   @override
   Future<List<Map<String, Object?>>> query(String sql,
-      [Map<String, Object?> params = const {}]) =>
-      _q(_conn, sql, params);
+      [Map<String, Object?> params = const {}]) async =>
+      _q(await _connection(), sql, params);
 
   @override
   Future<Map<String, Object?>?> queryOne(String sql,
       [Map<String, Object?> params = const {}]) async {
-    final rows = await _q(_conn, sql, params);
+    final rows = await _q(await _connection(), sql, params);
     return rows.isEmpty ? null : rows.first;
   }
 
   @override
   Future<T> transaction<T>(Future<T> Function(Tx tx) body) async {
-    return _conn.runTx<T>((session) async {
+    return (await _connection()).runTx<T>((session) async {
       return body(_PgTx(session, this));
     });
   }
@@ -68,7 +82,7 @@ class PostgresDb implements Db, RawExec {
   @override
   Future<void> executeRaw(String sql) async {
     for (final stmt in splitSqlStatements(sql)) {
-      await _conn.execute(stmt);
+      await (await _connection()).execute(stmt);
     }
   }
 

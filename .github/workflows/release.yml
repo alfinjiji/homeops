@@ -41,10 +41,77 @@ jobs:
           echo "version=${VERSION_RAW}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
-  release:
+  linux:
     needs: detect
-    if: needs.detect.outputs.release_needed == 'true' && github.ref == 'refs/heads/main'
+    if: needs.detect.outputs.release_needed == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev g++ libsecret-1-dev
+      - name: Build Linux
+        working-directory: apps/homeops
+        run: |
+          flutter pub get
+          flutter build linux --release
+      - name: Package tarball + .deb
+        env:
+          BUNDLE_DIR: ${{ github.workspace }}/apps/homeops/build/linux/x64/release/bundle
+        run: |
+          infra/release/build-linux.sh dist
+          infra/release/build-deb.sh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: |
+            dist/homeops_*.deb
+            dist/homeops-linux-x64.tar.gz
+          if-no-files-found: error
+
+  android:
+    needs: detect
+    if: needs.detect.outputs.release_needed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - uses: android-actions/setup-android@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('apps/homeops/android/**/*.gradle.kts', 'apps/homeops/android/**/gradle-wrapper.properties', 'apps/homeops/pubspec.lock') }}
+          restore-keys: gradle-${{ runner.os }}-
+      - name: Build APK
+        working-directory: apps/homeops
+        run: |
+          flutter pub get
+          flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: apps/homeops/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+
+  # Publishes only from main, so a workflow_dispatch on a branch is a safe
+  # dry run of the two builds above.
+  release:
+    needs: [detect, linux, android]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
     permissions:
       contents: write
     concurrency:
@@ -52,37 +119,24 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - uses: actions/download-artifact@v4
         with:
-          channel: stable
-      - name: Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev g++ libsecret-1-dev
-      - uses: android-actions/setup-android@v4
-      - name: Build Linux + APK
-        working-directory: apps/homeops
-        run: |
-          flutter pub get
-          flutter build linux --release
-          flutter build apk --release
-      - name: Package tarball + .deb
-        env:
-          BUNDLE_DIR: ${{ github.workspace }}/apps/homeops/build/linux/x64/release/bundle
-        run: |
-          infra/release/build-linux.sh dist
-          infra/release/build-deb.sh dist
+          name: release-linux
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-android
+          path: apk
       - name: Assemble release assets + checksums
         env:
-          VERSION: ${{ needs.detect.outputs.version }}
-          UPSTREAM: ${{ needs.detect.outputs.tag }}
+          TAG: ${{ needs.detect.outputs.tag }}
         run: |
-          UPSTREAM="${UPSTREAM#v}"
+          UPSTREAM="${TAG#v}"
           mkdir -p release-assets
           cp dist/homeops_*.deb release-assets/
           cp dist/homeops-linux-x64.tar.gz "release-assets/homeops_${UPSTREAM}_linux-x64.tar.gz"
-          cp apps/homeops/build/app/outputs/flutter-apk/app-release.apk "release-assets/homeops_${UPSTREAM}_android.apk"
-          cd release-assets && sha256sum homeops_* > sha256sums.txt && ls -la
+          cp apk/app-release.apk "release-assets/homeops_${UPSTREAM}_android.apk"
+          cd release-assets && sha256sum homeops_* > sha256sums.txt && ls -la && cat sha256sums.txt
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

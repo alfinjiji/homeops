@@ -73,7 +73,7 @@ class AuthService {
   }
 
   Future<AuthResult> login(String email, String password, String ip, {String? device}) async {
-    final key = '${email.toLowerCase()}|$ip';
+    final key = '${email.trim().toLowerCase()}|$ip';
     if (!loginLimiter.allow(key, _now())) throw ApiException.tooManyRequests();
     final row = await db.queryOne(
         'SELECT id, email, display_name, password_hash, timezone, is_active FROM users WHERE email = @e',
@@ -113,8 +113,13 @@ class AuthService {
       throw ApiException.unauthorized('refresh token expired');
     }
     if (row['is_active'] != true) throw ApiException.unauthorized('account inactive');
-    await db.query('UPDATE sessions SET revoked_at = now() WHERE id = @id',
+    // Claim the token atomically so two concurrent refreshes cannot both win.
+    final claimed = await db.query(
+        'UPDATE sessions SET revoked_at = now() WHERE id = @id AND revoked_at IS NULL RETURNING id',
         {'id': row['id'].toString()});
+    if (claimed.isEmpty) {
+      throw ApiException.unauthorized('refresh token already used');
+    }
     final user = AuthUser(row['user_id'].toString(), row['email'].toString(),
         row['display_name'].toString(), row['timezone'] as String?);
     return _issueSession(user, family, null);

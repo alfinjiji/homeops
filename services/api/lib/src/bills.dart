@@ -77,10 +77,16 @@ class BillsHandler {
           next == null ? null : occurrenceJson(next, today),
     };
     if (detail) {
+      // History is what has happened plus the next one due; the rest of the
+      // generated future schedule would bury it.
       final hist = await db.query('''
-        SELECT * FROM bill_occurrences WHERE bill_id=@b
+        SELECT * FROM bill_occurrences
+        WHERE bill_id=@b AND (paid_at IS NOT NULL OR due_date <= @today
+          OR id = (SELECT id FROM bill_occurrences
+                   WHERE bill_id=@b AND status<>'paid' AND due_date > @today
+                   ORDER BY due_date LIMIT 1))
         ORDER BY due_date DESC LIMIT 50
-      ''', {'b': r['id'].toString()});
+      ''', {'b': r['id'].toString(), 'today': today});
       out['history'] = hist.map((h) => occurrenceJson(h, today)).toList();
     }
     return out;
@@ -120,7 +126,7 @@ class BillsHandler {
   }
 
   String _currency(Map<String, Object?> b, String fallback) {
-    final c = (b['currency'] as String?)?.toUpperCase() ?? fallback;
+    final c = optString(b, 'currency')?.toUpperCase() ?? fallback;
     if (!RegExp(r'^[A-Z]{3}$').hasMatch(c)) {
       throw ApiException.unprocessable('currency must be a 3-letter code');
     }
@@ -207,8 +213,13 @@ class BillsHandler {
       newAnchor = reqInt(b, 'anchor_day', min: 1, max: 31);
       setField('anchor_day', newAnchor, 'anchor');
     }
-    if (b.containsKey('expected_amount_cents')) {
-      setField('expected_amount_cents', optInt(b, 'expected_amount_cents'), 'exp');
+    final amountChanged = b.containsKey('expected_amount_cents');
+    if (amountChanged) {
+      final expected = optInt(b, 'expected_amount_cents');
+      if (expected != null && expected < 0) {
+        throw ApiException.unprocessable('expected_amount_cents must be >= 0');
+      }
+      setField('expected_amount_cents', expected, 'exp');
     }
     if (b.containsKey('currency')) {
       final h = await auth.householdRow(hid);
@@ -237,6 +248,12 @@ class BillsHandler {
         ''', {'b': id, 'today': today});
         await ensureOccurrences(tx.query, updated, today);
       }
+      if (amountChanged) {
+        await tx.execute('''
+          UPDATE bill_occurrences SET expected_amount_cents=@exp
+          WHERE bill_id=@b AND status='upcoming'
+        ''', {'b': id, 'exp': asInt(updated['expected_amount_cents'])});
+      }
     });
     await audit(db, hid, user.id, 'bill', id, 'updated');
     return jsonOk(await billJson(updated, today, detail: true));
@@ -248,6 +265,9 @@ class BillsHandler {
     await _bill(id, hid);
     await db.query(
         'UPDATE bills SET archived_at=now(), is_active=false WHERE id=@id', {'id': id});
+    await db.query(
+        "UPDATE reminders SET status='done', completed_at=now() WHERE bill_id=@id AND status<>'done'",
+        {'id': id});
     await audit(db, hid, user.id, 'bill', id, 'archived');
     return jsonOk({'id': id, 'archived': true});
   }
@@ -271,25 +291,28 @@ class BillsHandler {
     final hid = await resolveHousehold(auth, user, b['household_id']?.toString());
     final today = await _today(hid);
     final bill = await _bill(billId, hid);
-    final occ = await db.queryOne(
-        'SELECT * FROM bill_occurrences WHERE id=@id AND bill_id=@b',
-        {'id': occId, 'b': billId});
-    if (occ == null) throw ApiException.notFound('occurrence not found');
     final amount = reqInt(b, 'paid_amount_cents', min: 0);
     if (amount <= 0) throw ApiException.unprocessable('paid_amount_cents must be > 0');
     final paidDate = b['paid_at'] == null
         ? today
         : parseBodyDate(b['paid_at'], 'paid_at');
-    if (occ['status'] == 'paid') {
-      throw ApiException.conflict('occurrence already paid');
-    }
-    final already = asInt(occ['paid_amount_cents']) ?? 0;
-    final total = already + amount;
-    final expected = asInt(occ['expected_amount_cents']) ?? asInt(bill['expected_amount_cents']);
-    final newStatus =
-        (expected != null && total < expected) ? 'partial' : 'paid';
+    var total = 0;
+    var newStatus = 'paid';
+    int? expected;
     late Map<String, Object?> updated;
     await db.transaction<void>((tx) async {
+      final occ = await tx.queryOne(
+          'SELECT * FROM bill_occurrences WHERE id=@id AND bill_id=@b FOR UPDATE',
+          {'id': occId, 'b': billId});
+      if (occ == null) throw ApiException.notFound('occurrence not found');
+      if (occ['status'] == 'paid') {
+        throw ApiException.conflict('occurrence already paid');
+      }
+      total = (asInt(occ['paid_amount_cents']) ?? 0) + amount;
+      expected = asInt(occ['expected_amount_cents']) ??
+          asInt(bill['expected_amount_cents']);
+      newStatus =
+          (expected != null && total < expected!) ? 'partial' : 'paid';
       final rows = await tx.query('''
         UPDATE bill_occurrences
         SET paid_amount_cents=@amt, paid_at=@date, status=@st,
@@ -309,6 +332,10 @@ class BillsHandler {
       });
       updated = rows.first;
       if (newStatus == 'paid') {
+        await tx.execute('''
+          UPDATE reminders SET status='done', completed_by=@by, completed_at=now()
+          WHERE bill_occurrence_id=@o AND status<>'done'
+        ''', {'o': occId, 'by': user.id});
         final due = asDate(updated['due_date'])!;
         final rec = Recurrence(asInt(bill['interval_months']) ?? 1,
             asInt(bill['anchor_day']) ?? 1);

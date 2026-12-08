@@ -81,6 +81,17 @@ class HouseholdHandler {
         'SELECT role FROM household_members WHERE household_id=@h AND user_id=@u',
         {'h': hid, 'u': memberUserId});
     if (target == null) throw ApiException.notFound('member not found');
+    final losesAdmin = target['role'] == 'admin' &&
+        (b['role'] == 'member' || b['is_active'] == false);
+    if (losesAdmin) {
+      final others = await db.queryOne('''
+        SELECT count(*) AS c FROM household_members hm JOIN users u ON u.id=hm.user_id
+        WHERE hm.household_id=@h AND hm.role='admin' AND u.is_active AND hm.user_id<>@u
+      ''', {'h': hid, 'u': memberUserId});
+      if ((asInt(others?['c']) ?? 0) == 0) {
+        throw ApiException.unprocessable('the household needs at least one admin');
+      }
+    }
     if (b.containsKey('role')) {
       final role = reqString(b, 'role');
       if (role != 'admin' && role != 'member') {
@@ -93,11 +104,16 @@ class HouseholdHandler {
     }
     if (b.containsKey('is_active')) {
       final active = optBool(b, 'is_active', true);
-      if (!active && memberUserId == user.id) {
+      if (!active && memberUserId.toLowerCase() == user.id.toLowerCase()) {
         throw ApiException.unprocessable('you cannot deactivate yourself');
       }
       await db.query('UPDATE users SET is_active=@a WHERE id=@u',
           {'a': active, 'u': memberUserId});
+      if (!active) {
+        await db.query(
+            'UPDATE sessions SET revoked_at=now() WHERE user_id=@u AND revoked_at IS NULL',
+            {'u': memberUserId});
+      }
       await audit(db, hid, user.id, 'user', memberUserId, active ? 'activated' : 'deactivated');
     }
     final row = await db.queryOne('''
@@ -187,13 +203,13 @@ class HouseholdHandler {
 
     final overdue = await count('''
       SELECT count(*) AS c FROM bill_occurrences o JOIN bills b ON b.id=o.bill_id
-      WHERE b.household_id=@h AND b.archived_at IS NULL AND o.paid_at IS NULL
-        AND o.status='upcoming' AND o.due_date < @today
+      WHERE b.household_id=@h AND b.archived_at IS NULL AND b.is_active
+        AND o.status<>'paid' AND o.due_date < @today
     ''', {'h': hid, 'today': today});
     final dueWeek = await count('''
       SELECT count(*) AS c FROM bill_occurrences o JOIN bills b ON b.id=o.bill_id
-      WHERE b.household_id=@h AND b.archived_at IS NULL AND o.paid_at IS NULL
-        AND o.status='upcoming' AND o.due_date >= @today AND o.due_date <= @in7
+      WHERE b.household_id=@h AND b.archived_at IS NULL AND b.is_active
+        AND o.status<>'paid' AND o.due_date >= @today AND o.due_date <= @in7
     ''', {'h': hid, 'today': today, 'in7': in7});
     final expiring = await count('''
       SELECT count(*) AS c FROM grocery_items
@@ -212,13 +228,14 @@ class HouseholdHandler {
     ''', {'h': hid});
     final openReminders = await count('''
       SELECT count(*) AS c FROM reminders
-      WHERE household_id=@h AND status IN ('pending','snoozed')
+      WHERE household_id=@h AND status='pending'
     ''', {'h': hid});
 
     final upcoming = await db.query('''
       SELECT o.*, b.name AS bill_name, b.currency AS bill_currency
       FROM bill_occurrences o JOIN bills b ON b.id=o.bill_id
-      WHERE b.household_id=@h AND b.archived_at IS NULL AND o.status='upcoming'
+      WHERE b.household_id=@h AND b.archived_at IS NULL AND b.is_active
+        AND o.status<>'paid'
       ORDER BY o.due_date ASC LIMIT 5
     ''', {'h': hid});
     final recent = await db.query('''

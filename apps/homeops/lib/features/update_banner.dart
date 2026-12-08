@@ -28,46 +28,64 @@ class UpdateBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final asset = info.assetForCurrentPlatform();
-    return Container(
-      width: double.infinity,
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
-      child: Row(
-        children: [
-          const Icon(Icons.system_update_outlined),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    final scheme = Theme.of(context).colorScheme;
+    final ink = scheme.onPrimaryContainer;
+    final action = TextButton(
+      style: TextButton.styleFrom(foregroundColor: ink),
+      onPressed: asset != null
+          ? () => showUpdateFlow(context, info, updater: updater)
+          : () => launchUrl(
+              Uri.parse(info.htmlUrl),
+              mode: LaunchMode.externalApplication,
+            ),
+      child: Text(asset != null ? 'Update now' : 'View release'),
+    );
+    final message = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'HomeOps ${info.tag} is available',
+          style: TextStyle(fontWeight: FontWeight.w600, color: ink),
+        ),
+        Text(
+          currentVersion == null
+              ? 'A newer version was found on GitHub.'
+              : 'You have $currentVersion. Update to ${info.latestVersion}?',
+          style: TextStyle(fontSize: 13, color: ink),
+        ),
+      ],
+    );
+    return Material(
+      color: scheme.primaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 4, 8),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            // On phones the action moves under the text instead of
+            // squeezing it into a narrow column.
+            final stacked = constraints.maxWidth < 480;
+            return Row(
               children: [
-                Text('HomeOps ${info.tag} is available',
-                    style: const TextStyle(fontWeight: FontWeight.w600)),
-                Text(
-                  currentVersion == null
-                      ? 'A newer version was found on GitHub.'
-                      : 'You have $currentVersion. Update to ${info.latestVersion}?',
-                  style: const TextStyle(fontSize: 13),
+                Icon(Icons.system_update_outlined, color: ink),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: stacked
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [message, action],
+                        )
+                      : message,
+                ),
+                if (!stacked) action,
+                IconButton(
+                  icon: Icon(Icons.close, color: ink),
+                  tooltip: 'Dismiss',
+                  onPressed: onDismiss,
                 ),
               ],
-            ),
-          ),
-          if (asset != null)
-            TextButton(
-              onPressed: () => showUpdateFlow(context, info, updater: updater),
-              child: const Text('Update now'),
-            )
-          else
-            TextButton(
-              onPressed: () => launchUrl(Uri.parse(info.htmlUrl),
-                  mode: LaunchMode.externalApplication),
-              child: const Text('View release'),
-            ),
-          IconButton(
-            icon: const Icon(Icons.close),
-            tooltip: 'Dismiss',
-            onPressed: onDismiss,
-          ),
-        ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -75,8 +93,11 @@ class UpdateBanner extends StatelessWidget {
 
 /// Opens the update flow dialog (confirm → download → verify → install →
 /// restart on Linux; download → verify → system installer on Android).
-Future<void> showUpdateFlow(BuildContext context, UpdateInfo info,
-    {AppUpdater? updater}) {
+Future<void> showUpdateFlow(
+  BuildContext context,
+  UpdateInfo info, {
+  AppUpdater? updater,
+}) {
   return showDialog<void>(
     context: context,
     barrierDismissible: false,
@@ -146,23 +167,28 @@ class _UpdateFlowDialogState extends State<_UpdateFlowDialog> {
       if (!mounted) return;
       setState(() => _phase = _Phase.verifying);
       final sums = widget.info.sha256SumsAsset;
-      if (sums != null) {
-        final expected =
-            await _updater.expectedSha256(sums.downloadUrl, asset.name);
-        if (expected != null) {
-          await _updater.verifySha256(file, expected);
-        }
+      final expected = sums == null
+          ? null
+          : await _updater.expectedSha256(sums.downloadUrl, asset.name);
+      if (expected == null) {
+        throw const AppUpdaterException(
+          'The download could not be verified (no checksum available). Nothing was installed.',
+        );
       }
+      await _updater.verifySha256(file, expected);
       if (!mounted) return;
       if (Platform.isLinux) {
         setState(() => _phase = _Phase.installing);
-        await _updater.installLinuxDeb(file, onLog: (line) {
-          if (!mounted) return;
-          setState(() {
-            _log.add(line);
-            if (_log.length > 40) _log.removeAt(0);
-          });
-        });
+        await _updater.installLinuxDeb(
+          file,
+          onLog: (line) {
+            if (!mounted) return;
+            setState(() {
+              _log.add(line);
+              if (_log.length > 40) _log.removeAt(0);
+            });
+          },
+        );
         if (!mounted) return;
         setState(() => _phase = _Phase.done);
         await Future<void>.delayed(const Duration(milliseconds: 700));
@@ -198,10 +224,7 @@ class _UpdateFlowDialogState extends State<_UpdateFlowDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: Text('Update to ${widget.info.tag}?'),
-      content: SizedBox(
-        width: 420,
-        child: _buildBody(),
-      ),
+      content: SizedBox(width: 420, child: _buildBody()),
       actions: _buildActions(),
     );
   }
@@ -215,16 +238,17 @@ class _UpdateFlowDialogState extends State<_UpdateFlowDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(asset == null
-                ? 'No downloadable installer for this platform in this release. You can view the release page instead.'
-                : 'Download ${asset.name} (${_mb(asset.sizeBytes)}) and install the update.\nYour session and household data are preserved.'),
+            Text(
+              asset == null
+                  ? 'No downloadable installer for this platform in this release. You can view the release page instead.'
+                  : 'Download ${asset.name} (${_mb(asset.sizeBytes)}) and install the update.\nYour session and household data are preserved.',
+            ),
             if (body.isNotEmpty) ...[
               const SizedBox(height: 12),
               ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 160),
                 child: SingleChildScrollView(
-                  child: SelectableText(body,
-                      style: const TextStyle(color: kText2, fontSize: 13)),
+                  child: SelectableText(body, style: context.caption),
                 ),
               ),
             ],
@@ -235,9 +259,11 @@ class _UpdateFlowDialogState extends State<_UpdateFlowDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(_fraction == null
-                ? 'Downloading… ${_mb(_received)} received'
-                : 'Downloading… ${(_fraction! * 100).toStringAsFixed(0)}% (${_mb(_received)})'),
+            Text(
+              _fraction == null
+                  ? 'Downloading… ${_mb(_received)} received'
+                  : 'Downloading… ${(_fraction! * 100).toStringAsFixed(0)}% (${_mb(_received)})',
+            ),
             const SizedBox(height: 12),
             LinearProgressIndicator(value: _fraction),
           ],
@@ -258,7 +284,8 @@ class _UpdateFlowDialogState extends State<_UpdateFlowDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const Text(
-                'Installing… approve the system password prompt if one appears.'),
+              'Installing… approve the system password prompt if one appears.',
+            ),
             const SizedBox(height: 12),
             const LinearProgressIndicator(value: null),
             if (_log.isNotEmpty) ...[
@@ -268,8 +295,13 @@ class _UpdateFlowDialogState extends State<_UpdateFlowDialog> {
                 padding: const EdgeInsets.all(8),
                 color: Theme.of(context).colorScheme.surfaceContainerHighest,
                 child: SingleChildScrollView(
-                  child: Text(_log.join('\n'),
-                      style: const TextStyle(fontSize: 11, fontFamily: 'monospace')),
+                  child: Text(
+                    _log.join('\n'),
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontFamily: 'monospace',
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -277,9 +309,11 @@ class _UpdateFlowDialogState extends State<_UpdateFlowDialog> {
         );
       case _Phase.done:
         if (Platform.isAndroid) {
-          return Text(_installerOpened
-              ? 'The system installer was opened. Finish installing there, then reopen HomeOps — Android doesn’t let apps restart themselves across an install.'
-              : 'Download complete and verified. Opening the system installer…');
+          return Text(
+            _installerOpened
+                ? 'The system installer was opened. Finish installing there, then reopen HomeOps — Android doesn’t let apps restart themselves across an install.'
+                : 'Download complete and verified. Opening the system installer…',
+          );
         }
         return const Column(
           mainAxisSize: MainAxisSize.min,
@@ -297,7 +331,7 @@ class _UpdateFlowDialogState extends State<_UpdateFlowDialog> {
           children: [
             Row(
               children: [
-                const Icon(Icons.error_outline, color: kDanger),
+                Icon(Icons.error_outline, color: context.colors.danger),
                 const SizedBox(width: 8),
                 Expanded(child: Text(_error ?? 'Update failed')),
               ],
@@ -306,8 +340,10 @@ class _UpdateFlowDialogState extends State<_UpdateFlowDialog> {
               const SizedBox(height: 12),
               const Text('Or install manually:'),
               const SizedBox(height: 6),
-              SelectableText(_manualCommand!,
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+              SelectableText(
+                _manualCommand!,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+              ),
             ],
           ],
         );
@@ -319,7 +355,9 @@ class _UpdateFlowDialogState extends State<_UpdateFlowDialog> {
       case _Phase.confirm:
         return [
           TextButton(
-              onPressed: () => Navigator.pop(context), child: const Text('Later')),
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Later'),
+          ),
           FilledButton(onPressed: _start, child: const Text('Update now')),
         ];
       case _Phase.downloading:
@@ -335,12 +373,16 @@ class _UpdateFlowDialogState extends State<_UpdateFlowDialog> {
       case _Phase.done:
         return [
           TextButton(
-              onPressed: () => Navigator.pop(context), child: const Text('Done')),
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Done'),
+          ),
         ];
       case _Phase.error:
         return [
           TextButton(
-              onPressed: () => Navigator.pop(context), child: const Text('Close')),
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
           FilledButton(
             onPressed: () => setState(() => _phase = _Phase.confirm),
             child: const Text('Retry'),
