@@ -2,6 +2,29 @@ import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 
+/// Responsive modal presentation: centered Dialog on wide/desktop windows,
+/// bottom sheet on phones. [builder] builds the content widget (with its
+/// own padding) for either surface.
+Future<T?> showAppModal<T>(BuildContext context, WidgetBuilder builder) {
+  final width = MediaQuery.of(context).size.width;
+  if (width >= 720) {
+    return showDialog<T>(
+      context: context,
+      builder: (ctx) => Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: builder(ctx),
+        ),
+      ),
+    );
+  }
+  return showModalBottomSheet<T>(
+    context: context,
+    isScrollControlled: true,
+    builder: builder,
+  );
+}
+
 class StatusPill extends StatelessWidget {
   final String label;
   final Color color;

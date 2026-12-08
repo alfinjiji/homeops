@@ -4,13 +4,50 @@ import 'package:homeops/app.dart';
 import 'package:homeops/src/api_client.dart';
 import 'package:homeops/src/local_notifications.dart';
 import 'package:homeops/src/models.dart';
+import 'package:homeops/features/bills_screen.dart';
 import 'package:homeops/src/update_check.dart';
 
 class FakeApiClient extends ApiClient {
   final bool empty;
   final bool broken;
+  Map<String, Object?>? createdBill;
+  int archiveCalls = 0;
   FakeApiClient({this.empty = false, this.broken = false})
       : super(baseUrl: 'http://test', tokenStore: MemoryTokenStore());
+
+  @override
+  Future<ProfileData> getProfile() async => ProfileData(
+        id: 'u1',
+        email: 'test@home.test',
+        displayName: 'Test Admin',
+        isActive: true,
+        memberships: const [
+          ProfileMembership(
+            householdId: 'hh1',
+            householdName: 'Home',
+            role: 'admin',
+            timezone: 'UTC',
+            currency: 'INR',
+          ),
+        ],
+      );
+
+  @override
+  Future<Bill> createBill(Map<String, Object?> body) async {
+    createdBill = body;
+    return Bill(
+      id: 'new-bill',
+      name: body['name'].toString(),
+      intervalMonths: (body['interval_months'] as int?) ?? 1,
+      anchorDay: (body['anchor_day'] as int?) ?? 14,
+      currency: 'INR',
+    );
+  }
+
+  @override
+  Future<void> archiveGrocery(String id) async {
+    archiveCalls++;
+  }
 
   @override
   Future<Dashboard> getDashboard() async {
@@ -236,5 +273,70 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('v9.9.9 is available'), findsOneWidget);
     expect(find.text('View release'), findsOneWidget);
+  });
+
+  testWidgets('desktop sidebar avatar opens the profile page', (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    await tester.pumpWidget(_shell(FakeApiClient()));
+    await tester.pumpAndSettle();
+    expect(find.text('Test Admin'), findsWidgets);
+    await tester.tap(find.text('Test Admin').first);
+    await tester.pumpAndSettle();
+    // Section titles and their buttons share the same labels.
+    expect(find.text('Change password'), findsWidgets);
+    expect(find.text('Change email'), findsWidgets);
+    expect(find.text('Log out'), findsOneWidget);
+  });
+
+  testWidgets('grocery detail can remove (archive) an item', (tester) async {
+    _phoneSurface(tester);
+    final fake = FakeApiClient();
+    await tester.pumpWidget(_shell(fake));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Grocery').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Milk'));
+    await tester.pumpAndSettle();
+    expect(find.text('Remove'), findsOneWidget);
+    await tester.tap(find.text('Remove'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Remove Milk?'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+    await tester.pumpAndSettle();
+    expect(fake.archiveCalls, 1);
+  });
+
+  testWidgets('add-bill dialog has no currency field and submits in place',
+      (tester) async {
+    // Wide surface: the Ahem test font makes dropdown labels far wider
+    // than real glyphs at phone width.
+    tester.view.physicalSize = const Size(800, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    final fake = FakeApiClient();
+    await tester.pumpWidget(MaterialApp(
+      home: BillsScreen(api: fake, onOpenBill: (_) {}),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add bill').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Currency'), findsNothing);
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Name (e.g. Electricity)'),
+        'Electricity');
+    await tester.ensureVisible(find.widgetWithText(FilledButton, 'Add bill'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Add bill'));
+    await tester.pumpAndSettle();
+    expect(fake.createdBill, isNotNull);
+    expect(fake.createdBill!.containsKey('currency'), isFalse);
+    expect(fake.createdBill!['name'], 'Electricity');
   });
 }

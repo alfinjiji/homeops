@@ -362,5 +362,83 @@ void main() {
           body: {'refresh_token': adminRefresh});
       expect(stale.$1, 401);
     });
+
+    test('from-low-stock with nothing low is a 422, not an empty list', () async {
+      final login = await call('POST', '/auth/login', body: {
+        'email': 'admin@home.test',
+        'password': 'brand-new-password-2',
+      });
+      final token = login.$2['access_token'] as String;
+      final res = await call('POST', '/shopping-lists/from-low-stock',
+          token: token, body: {'household_id': householdId});
+      expect(res.$1, 422, reason: res.$2.toString());
+      expect(res.$2['message'], contains('No low-stock items'));
+    });
+
+    test('profile: me, rename, change password, change email', () async {
+      final login = await call('POST', '/auth/login', body: {
+        'email': 'member@home.test',
+        'password': 'member-password-1',
+      });
+      expect(login.$1, 200);
+      final token = login.$2['access_token'] as String;
+      final refresh = login.$2['refresh_token'] as String;
+
+      final me = await call('GET', '/auth/me', token: token);
+      expect(me.$1, 200, reason: me.$2.toString());
+      expect(me.$2['email'], 'member@home.test');
+      expect(me.$2['display_name'], 'Member');
+      expect((me.$2['memberships'] as List).first['role'], 'member');
+
+      final renamed = await call('PATCH', '/auth/me', token: token,
+          body: {'display_name': 'Renamed Member'});
+      expect(renamed.$1, 200);
+      expect(renamed.$2['display_name'], 'Renamed Member');
+
+      final wrongPw = await call('POST', '/auth/change-password', token: token,
+          body: {'current_password': 'nope-nope', 'new_password': 'new-password-9'});
+      expect(wrongPw.$1, 401);
+
+      final changed = await call('POST', '/auth/change-password', token: token,
+          body: {
+            'current_password': 'member-password-1',
+            'new_password': 'new-password-9'
+          });
+      expect(changed.$1, 200, reason: changed.$2.toString());
+
+      // Sessions revoked: old refresh dies, old password dies, new works.
+      final staleRefresh = await call('POST', '/auth/refresh',
+          body: {'refresh_token': refresh});
+      expect(staleRefresh.$1, 401);
+      final oldLogin = await call('POST', '/auth/login', body: {
+        'email': 'member@home.test',
+        'password': 'member-password-1',
+      });
+      expect(oldLogin.$1, 401);
+      final newLogin = await call('POST', '/auth/login', body: {
+        'email': 'member@home.test',
+        'password': 'new-password-9',
+      });
+      expect(newLogin.$1, 200);
+      final token2 = newLogin.$2['access_token'] as String;
+
+      final emailChanged = await call('POST', '/auth/change-email',
+          token: token2,
+          body: {
+            'current_password': 'new-password-9',
+            'new_email': 'member2@home.test',
+          });
+      expect(emailChanged.$1, 200, reason: emailChanged.$2.toString());
+      final oldEmailLogin = await call('POST', '/auth/login', body: {
+        'email': 'member@home.test',
+        'password': 'new-password-9',
+      });
+      expect(oldEmailLogin.$1, 401);
+      final newEmailLogin = await call('POST', '/auth/login', body: {
+        'email': 'member2@home.test',
+        'password': 'new-password-9',
+      });
+      expect(newEmailLogin.$1, 200);
+    });
   });
 }

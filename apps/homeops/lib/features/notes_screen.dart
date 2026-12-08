@@ -25,7 +25,9 @@ class _NotesScreenState extends State<NotesScreen> {
   }
 
   void _reload() =>
-      setState(() => _future = widget.api.getNotes(search: _search));
+      setState(() {
+        _future = widget.api.getNotes(search: _search);
+      });
 
   @override
   Widget build(BuildContext context) {
@@ -154,6 +156,15 @@ class _NotesScreenState extends State<NotesScreen> {
     final bodyCtrl = TextEditingController(text: existing?.body ?? '');
     final tagsCtrl = TextEditingController(text: (existing?.tags ?? []).join(', '));
     var pinned = existing?.pinned ?? false;
+    bool busy = false;
+    String? dialogError;
+
+    List<String> parseTags() => tagsCtrl.text
+        .split(',')
+        .map((t) => t.trim())
+        .where((t) => t.isNotEmpty)
+        .toList();
+
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => StatefulBuilder(
@@ -168,75 +179,109 @@ class _NotesScreenState extends State<NotesScreen> {
                   decoration: const InputDecoration(labelText: 'Title'),
                   autofocus: existing == null,
                 ),
+                const SizedBox(height: 14),
                 TextField(
                   controller: bodyCtrl,
-                  decoration: const InputDecoration(labelText: 'Body'),
+                  decoration: const InputDecoration(
+                    labelText: 'Body',
+                    alignLabelWithHint: true,
+                    hintText: 'Write something…',
+                  ),
                   minLines: 3,
                   maxLines: 8,
                 ),
+                const SizedBox(height: 14),
                 TextField(
                   controller: tagsCtrl,
-                  decoration: const InputDecoration(labelText: 'Tags (comma separated)'),
+                  decoration: const InputDecoration(
+                      labelText: 'Tags',
+                      hintText: 'comma, separated'),
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Pin to top'),
                   value: pinned,
-                  onChanged: (v) => setLocal(() => pinned = v),
+                  onChanged: busy ? null : (v) => setLocal(() => pinned = v),
                 ),
+                if (dialogError != null) ...[
+                  const SizedBox(height: 8),
+                  Text(dialogError!,
+                      style: TextStyle(
+                          color: Theme.of(context).colorScheme.error)),
+                ],
               ],
             ),
           ),
           actions: [
             if (existing != null)
               TextButton(
-                onPressed: () async {
-                  final messenger = ScaffoldMessenger.of(context);
-                  Navigator.pop(context, false);
-                  try {
-                    await widget.api.archiveNote(existing.id);
-                  } catch (e) {
-                    messenger.showSnackBar(
-                        SnackBar(content: Text('Could not archive: $e')));
-                  }
-                  if (mounted) _reload();
-                },
+                onPressed: busy
+                    ? null
+                    : () async {
+                        setLocal(() {
+                          busy = true;
+                          dialogError = null;
+                        });
+                        try {
+                          await widget.api.archiveNote(existing.id);
+                          if (context.mounted) Navigator.pop(context, true);
+                        } catch (e) {
+                          setLocal(() {
+                            busy = false;
+                            dialogError =
+                                e is ApiException ? e.message : e.toString();
+                          });
+                        }
+                      },
                 child: const Text('Archive', style: TextStyle(color: kDanger)),
               ),
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Save')),
+            TextButton(
+                onPressed: busy ? null : () => Navigator.pop(context, false),
+                child: const Text('Cancel')),
+            FilledButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      if (titleCtrl.text.trim().isEmpty) {
+                        setLocal(() => dialogError = 'Title is required');
+                        return;
+                      }
+                      setLocal(() {
+                        busy = true;
+                        dialogError = null;
+                      });
+                      try {
+                        final payload = <String, Object?>{
+                          'title': titleCtrl.text.trim(),
+                          'body': bodyCtrl.text,
+                          'tags': parseTags(),
+                          'pinned': pinned,
+                        };
+                        if (existing == null) {
+                          await widget.api.createNote(payload);
+                        } else {
+                          await widget.api.patchNote(existing.id, payload);
+                        }
+                        if (context.mounted) Navigator.pop(context, true);
+                      } catch (e) {
+                        setLocal(() {
+                          busy = false;
+                          dialogError =
+                              e is ApiException ? e.message : e.toString();
+                        });
+                      }
+                    },
+              child: busy
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Text('Save'),
+            ),
           ],
         ),
       ),
     );
-    if (ok != true || !mounted) return;
-    final tags = tagsCtrl.text
-        .split(',')
-        .map((t) => t.trim())
-        .where((t) => t.isNotEmpty)
-        .toList();
-    try {
-      if (existing == null) {
-        await widget.api.createNote({
-          'title': titleCtrl.text.trim(),
-          'body': bodyCtrl.text,
-          'tags': tags,
-          'pinned': pinned,
-        });
-      } else {
-        await widget.api.patchNote(existing.id, {
-          'title': titleCtrl.text.trim(),
-          'body': bodyCtrl.text,
-          'tags': tags,
-          'pinned': pinned,
-        });
-      }
-      _reload();
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Could not save note: $e')));
-      }
-    }
+    if (ok == true && mounted) _reload();
   }
 }

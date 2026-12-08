@@ -570,6 +570,38 @@ class ApiClient {
     return Member.fromJson(j);
   }
 
+  Future<ProfileData> getProfile() async {
+    final j = await _request('GET', '/auth/me');
+    final profile = ProfileData.fromJson(j);
+    userEmail = profile.email;
+    userRole = profile.primaryRole;
+    householdId ??= profile.memberships.isEmpty
+        ? householdId
+        : profile.memberships.first.householdId;
+    return profile;
+  }
+
+  Future<ProfileData> updateDisplayName(String name) async {
+    final j = await _request('PATCH', '/auth/me', body: {'display_name': name});
+    return ProfileData.fromJson(j);
+  }
+
+  /// Server revokes all sessions on credential change; callers should clear
+  /// local tokens and return to the login screen afterwards.
+  Future<void> changePassword(String current, String newPassword) async {
+    await _request('POST', '/auth/change-password',
+        body: {'current_password': current, 'new_password': newPassword});
+  }
+
+  Future<void> changeEmail(String currentPassword, String newEmail) async {
+    await _request('POST', '/auth/change-email',
+        body: {'current_password': currentPassword, 'new_email': newEmail});
+  }
+
+  Future<void> archiveGrocery(String id) async {
+    await _request('DELETE', '/grocery-items/$id');
+  }
+
   Future<Map<String, dynamic>> createInvite(String email, String role) =>
       _request('POST', '/invites', body: {'email': email, 'role': role});
 
