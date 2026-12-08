@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:homeops/features/login_screen.dart';
 import 'package:homeops/src/api_client.dart';
+import 'package:homeops/src/theme.dart';
 import 'package:homeops/src/update_check.dart';
 
 Future<void> _expandConnection(WidgetTester tester) async {
@@ -146,5 +147,62 @@ void main() {
     await tester.tap(find.text('Test connection'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Reachable — HomeOps 0.1.4'), findsOneWidget);
+  });
+
+  testWidgets('logo uses the brand blue from the original design', (tester) async {
+    final api = ApiClient(
+      baseUrl: 'http://127.0.0.1:8080',
+      tokenStore: MemoryTokenStore(),
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: LoginScreen(
+        api: api,
+        onLoggedIn: () {},
+        onBaseUrlChanged: (_) {},
+        updateCheck: (_) async => null,
+      ),
+    ));
+    await tester.pump();
+    final icon =
+        tester.widget<Icon>(find.byIcon(Icons.home_work_outlined));
+    expect(icon.color, kLink);
+  });
+
+  testWidgets('manual Check for updates while logged out finds a new release',
+      (tester) async {
+    UpdateInfo? nextResult;
+    final api = ApiClient(
+      baseUrl: 'http://127.0.0.1:8080',
+      tokenStore: MemoryTokenStore(),
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: LoginScreen(
+        api: api,
+        onLoggedIn: () {},
+        onBaseUrlChanged: (_) {},
+        appVersionOverride: '0.1.2',
+        updateCheck: (_) async => nextResult,
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('HomeOps 0.1.2'), findsOneWidget);
+    expect(find.textContaining('is available'), findsNothing);
+
+    nextResult = const UpdateInfo(
+      latestVersion: '9.9.9',
+      tag: 'v9.9.9',
+      htmlUrl: 'https://example.com/releases/v9.9.9',
+      assets: [
+        ReleaseAsset(
+            name: 'homeops_9.9.9-1_amd64.deb',
+            downloadUrl: 'https://example.com/homeops.deb',
+            sizeBytes: 8000000),
+      ],
+    );
+    await tester.ensureVisible(find.text('Check for updates'));
+    await tester.tap(find.text('Check for updates'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('v9.9.9 is available'), findsOneWidget);
+    expect(find.text('Update now'), findsWidgets);
   });
 }
