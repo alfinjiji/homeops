@@ -1,15 +1,23 @@
 name: CI
 
+# One run per change: pull requests, plus main after merging (which also
+# warms the caches that later pull requests restore). Every job must finish
+# within 8 minutes.
 on:
   push:
-    branches: [main, "feat/**"]
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   shared:
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - uses: dart-lang/setup-dart@v1
@@ -21,6 +29,7 @@ jobs:
 
   api:
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     services:
       postgres:
         image: postgres:16-alpine
@@ -43,34 +52,75 @@ jobs:
           dart analyze
           dart test
 
-  flutter:
+  flutter-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - name: Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev g++ libsecret-1-dev
-      - uses: android-actions/setup-android@v4
-      - name: Analyze, test, build Linux desktop + Android APK
+          cache: true
+      - name: Analyze + test
         working-directory: apps/homeops
         run: |
           flutter pub get
           flutter analyze
           flutter test
+
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev g++ libsecret-1-dev
+      - name: Build Linux desktop
+        working-directory: apps/homeops
+        run: |
+          flutter pub get
           flutter build linux --release
-          flutter build apk --release
       - name: Package Linux release bundle
         env:
           BUNDLE_DIR: ${{ github.workspace }}/apps/homeops/build/linux/x64/release/bundle
         run: infra/release/build-linux.sh dist
       - uses: actions/upload-artifact@v4
         with:
-          name: homeops-releases
+          name: homeops-linux
+          path: dist/
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - uses: android-actions/setup-android@v4
+      - uses: actions/cache@v4
+        with:
           path: |
-            dist/
-            apps/homeops/build/app/outputs/flutter-apk/app-release.apk
-          if-no-files-found: warn
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('apps/homeops/android/**/*.gradle.kts', 'apps/homeops/android/**/gradle-wrapper.properties', 'apps/homeops/pubspec.lock') }}
+          restore-keys: gradle-${{ runner.os }}-
+      # One ABI is enough to prove the app builds; releases build them all.
+      - name: Build Android APK (arm64)
+        working-directory: apps/homeops
+        run: |
+          flutter pub get
+          flutter build apk --release --target-platform android-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: homeops-android
+          path: apps/homeops/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
