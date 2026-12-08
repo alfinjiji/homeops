@@ -218,7 +218,9 @@ void main() {
     _phoneSurface(tester);
     await tester.pumpWidget(_shell(FakeApiClient()));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Server'));
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Server'));
     await tester.pumpAndSettle();
     expect(find.text('Home server'), findsOneWidget);
     expect(find.text('web'), findsOneWidget);
@@ -332,8 +334,12 @@ void main() {
     await tester.enterText(
         find.widgetWithText(TextField, 'Name (e.g. Electricity)'),
         'Electricity');
-    await tester.ensureVisible(find.widgetWithText(FilledButton, 'Add bill'));
-    await tester.tap(find.widgetWithText(FilledButton, 'Add bill'));
+    // The page header has its own "Add bill" button; target the dialog's.
+    final submit = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.widgetWithText(FilledButton, 'Add bill'));
+    await tester.ensureVisible(submit);
+    await tester.tap(submit);
     await tester.pumpAndSettle();
     expect(fake.createdBill, isNotNull);
     expect(fake.createdBill!.containsKey('currency'), isFalse);

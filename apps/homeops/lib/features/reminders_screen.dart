@@ -29,38 +29,36 @@ class _RemindersScreenState extends State<RemindersScreen> {
     });
   }
 
-  Color _kindColor(String kind) => switch (kind) {
-        'bill' => kDanger,
-        'expiry' => kWarn,
-        'low_stock' => kDanger,
-        'server' => kLink,
-        _ => kText2,
-      };
-
-  String _kindLabel(String kind) => switch (kind) {
-        'bill' => 'Bill',
-        'expiry' => 'Expiry',
-        'low_stock' => 'Low stock',
-        'server' => 'Server',
-        _ => 'Reminder',
-      };
+  (IconData, Color, String) _kind(String kind) {
+    final colors = context.colors;
+    return switch (kind) {
+      'bill' => (Icons.receipt_long_outlined, colors.danger, 'Bill'),
+      'expiry' => (Icons.schedule_outlined, colors.warning, 'Expiry'),
+      'low_stock' => (Icons.inventory_2_outlined, colors.warning, 'Low stock'),
+      'server' => (Icons.dns_outlined, colors.info, 'Server'),
+      _ => (Icons.notifications_outlined, colors.info, 'Reminder'),
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
+    final wide = context.isWide;
     return Scaffold(
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Reminders',
-                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
-                SizedBox(height: 2),
-                Text('Bill due dates, expiries and low stock — also sent to your phone and Telegram.',
-                    style: TextStyle(color: kText3, fontSize: 13)),
+          PageHeaderBar(
+            maxWidth: kFormWidth,
+            child: PageHeader(
+              title: 'Reminders',
+              subtitle: 'Also sent to your phone and Telegram.',
+              actions: [
+                if (wide)
+                  FilledButton.icon(
+                    onPressed: _newReminderDialog,
+                    icon: const Icon(Icons.add, size: 18),
+                    label: const Text('New reminder'),
+                  ),
               ],
             ),
           ),
@@ -79,95 +77,105 @@ class _RemindersScreenState extends State<RemindersScreen> {
                   message: 'No open reminders. Bill due dates, expiries and low stock will appear here.',
                 ),
                 onRetry: _reload,
-                builder: (context, reminders) {
-                  return ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                    children: [
-                      Card(
-                        child: Column(
-                          children: [
-                            for (var i = 0; i < reminders.length; i++) ...[
-                              if (i > 0) const Divider(height: 1),
-                              _tile(reminders[i]),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ],
-                  );
-                },
+                builder: (context, reminders) => PageList(
+                  maxWidth: kFormWidth,
+                  children: [
+                    GroupCard(children: reminders.map(_tile).toList()),
+                  ],
+                ),
               ),
             ),
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _newReminderDialog,
-        icon: const Icon(Icons.add_alert_outlined),
-        label: const Text('New reminder'),
-      ),
+      floatingActionButton: wide
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: _newReminderDialog,
+              icon: const Icon(Icons.add_alert_outlined),
+              label: const Text('New reminder'),
+            ),
     );
   }
 
   Widget _tile(Reminder r) {
     final snoozed = r.status == 'snoozed';
+    final (icon, color, label) = _kind(r.kind);
+    final when = snoozed
+        ? 'Snoozed until ${formatDate(r.snoozedUntil)}'
+        : r.scheduledFor == null
+        ? null
+        : 'Scheduled ${formatDate(r.scheduledFor!.toLocal())}';
     return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-      child: Column(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Text(r.title,
-                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
-              ),
-              StatusPill(label: snoozed ? 'Snoozed' : _kindLabel(r.kind), color: _kindColor(r.kind)),
-            ],
-          ),
-          if (r.body != null && r.body!.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Text(r.body!, style: const TextStyle(color: kText2)),
+          IconBadge(icon, color: color),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        r.title,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 15,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    StatusPill(
+                      label: snoozed ? 'Snoozed' : label,
+                      color: snoozed ? context.colors.muted : color,
+                    ),
+                  ],
+                ),
+                if (r.body != null && r.body!.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(r.body!),
+                ],
+                if (when != null) ...[
+                  const SizedBox(height: 2),
+                  Text(when, style: context.caption),
+                ],
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () => _complete(r),
+                      icon: const Icon(Icons.check, size: 18),
+                      label: const Text('Complete'),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => _snoozeMenu(r),
+                      icon: const Icon(Icons.snooze, size: 18),
+                      label: const Text('Snooze'),
+                    ),
+                  ],
+                ),
+              ],
             ),
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Text(
-              r.scheduledFor == null
-                  ? ''
-                  : snoozed
-                      ? 'Snoozed until ${formatDate(r.snoozedUntil)}'
-                      : 'Scheduled ${formatDate(r.scheduledFor)}',
-              style: const TextStyle(color: kText3, fontSize: 13),
-            ),
-          ),
-          Row(
-            children: [
-              TextButton(
-                onPressed: () => _act(r, complete: true),
-                child: const Text('Complete'),
-              ),
-              TextButton(
-                onPressed: () => _snoozeMenu(r),
-                child: const Text('Snooze'),
-              ),
-            ],
           ),
         ],
       ),
     );
   }
 
-  Future<void> _act(Reminder r, {required bool complete}) async {
+  Future<void> _complete(Reminder r) async {
     try {
       await widget.api.completeReminder(r.id);
       if (!mounted) return;
       _reload();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Could not complete: $e')));
+        showSnack(context, 'Could not complete. ${friendlyError(e)}');
       }
     }
   }
@@ -175,15 +183,21 @@ class _RemindersScreenState extends State<RemindersScreen> {
   Future<void> _snoozeMenu(Reminder r) async {
     final days = await showAppModal<int>(
       context,
-      (_) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(title: const Text('Snooze 1 day'), onTap: () => Navigator.pop(context, 1)),
-            ListTile(title: const Text('Snooze 1 week'), onTap: () => Navigator.pop(context, 7)),
-            ListTile(title: const Text('Snooze 30 days'), onTap: () => Navigator.pop(context, 30)),
-          ],
-        ),
+      (sheet) => ModalBody(
+        title: 'Snooze reminder',
+        subtitle: r.title,
+        children: [
+          for (final (value, label) in const [
+            (1, '1 day'),
+            (7, '1 week'),
+            (30, '30 days'),
+          ])
+            ListTile(
+              leading: const Icon(Icons.snooze),
+              title: Text(label),
+              onTap: () => Navigator.pop(sheet, value),
+            ),
+        ],
       ),
     );
     if (days == null || !mounted) return;
@@ -191,10 +205,7 @@ class _RemindersScreenState extends State<RemindersScreen> {
       await widget.api.snoozeReminder(r.id, days: days);
       _reload();
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Could not snooze: $e')));
-      }
+      if (mounted) showSnack(context, 'Could not snooze. ${friendlyError(e)}');
     }
   }
 
@@ -209,53 +220,59 @@ class _RemindersScreenState extends State<RemindersScreen> {
       builder: (_) => StatefulBuilder(
         builder: (context, setLocal) => AlertDialog(
           title: const Text('New reminder'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: titleCtrl,
-                decoration: const InputDecoration(labelText: 'Title'),
-                autofocus: true,
+          content: DialogBody(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 6),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: titleCtrl,
+                    decoration: const InputDecoration(labelText: 'Title'),
+                    autofocus: true,
+                  ),
+                  const SizedBox(height: 14),
+                  PickerField(
+                    label: 'Date',
+                    value: formatDate(date),
+                    onTap: () async {
+                      final p = await showDatePicker(
+                        context: context,
+                        initialDate: date,
+                        firstDate: DateTime.now(),
+                        lastDate: DateTime.now().add(
+                          const Duration(days: 3650),
+                        ),
+                      );
+                      if (p != null) setLocal(() => date = p);
+                    },
+                  ),
+                  const SizedBox(height: 14),
+                  PickerField(
+                    label: 'Time',
+                    value: time.format(context),
+                    icon: Icons.schedule_outlined,
+                    onTap: () async {
+                      final p = await showTimePicker(
+                        context: context,
+                        initialTime: time,
+                      );
+                      if (p != null) setLocal(() => time = p);
+                    },
+                  ),
+                  if (dialogError != null) ...[
+                    const SizedBox(height: 12),
+                    InlineError(dialogError!),
+                  ],
+                ],
               ),
-              const SizedBox(height: 12),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.calendar_today_outlined),
-                title: const Text('Date'),
-                subtitle: Text(formatDate(date)),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () async {
-                  final p = await showDatePicker(
-                    context: context,
-                    initialDate: date,
-                    firstDate: DateTime.now(),
-                    lastDate: DateTime.now().add(const Duration(days: 3650)),
-                  );
-                  if (p != null) setLocal(() => date = p);
-                },
-              ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.schedule_outlined),
-                title: const Text('Time'),
-                subtitle: Text(time.format(context)),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () async {
-                  final p = await showTimePicker(context: context, initialTime: time);
-                  if (p != null) setLocal(() => time = p);
-                },
-              ),
-              if (dialogError != null) ...[
-                const SizedBox(height: 8),
-                Text(dialogError!,
-                    style: TextStyle(color: Theme.of(context).colorScheme.error)),
-              ],
-            ],
+            ),
           ),
           actions: [
             TextButton(
-                onPressed: busy ? null : () => Navigator.pop(context, false),
-                child: const Text('Cancel')),
+              onPressed: busy ? null : () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
             FilledButton(
               onPressed: busy
                   ? null
@@ -269,7 +286,12 @@ class _RemindersScreenState extends State<RemindersScreen> {
                         dialogError = null;
                       });
                       final when = DateTime(
-                          date.year, date.month, date.day, time.hour, time.minute);
+                        date.year,
+                        date.month,
+                        date.day,
+                        time.hour,
+                        time.minute,
+                      );
                       try {
                         await widget.api.createReminder({
                           'title': titleCtrl.text.trim(),
@@ -279,17 +301,11 @@ class _RemindersScreenState extends State<RemindersScreen> {
                       } catch (e) {
                         setLocal(() {
                           busy = false;
-                          dialogError =
-                              e is ApiException ? e.message : e.toString();
+                          dialogError = friendlyError(e);
                         });
                       }
                     },
-              child: busy
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Text('Create'),
+              child: busy ? const BusyIndicator() : const Text('Create'),
             ),
           ],
         ),

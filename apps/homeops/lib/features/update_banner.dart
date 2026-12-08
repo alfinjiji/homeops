@@ -28,46 +28,60 @@ class UpdateBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final asset = info.assetForCurrentPlatform();
-    return Container(
-      width: double.infinity,
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
-      child: Row(
-        children: [
-          const Icon(Icons.system_update_outlined),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    final scheme = Theme.of(context).colorScheme;
+    final ink = scheme.onPrimaryContainer;
+    final action = TextButton(
+      style: TextButton.styleFrom(foregroundColor: ink),
+      onPressed: asset != null
+          ? () => showUpdateFlow(context, info, updater: updater)
+          : () => launchUrl(Uri.parse(info.htmlUrl),
+              mode: LaunchMode.externalApplication),
+      child: Text(asset != null ? 'Update now' : 'View release'),
+    );
+    final message = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('HomeOps ${info.tag} is available',
+            style: TextStyle(fontWeight: FontWeight.w600, color: ink)),
+        Text(
+          currentVersion == null
+              ? 'A newer version was found on GitHub.'
+              : 'You have $currentVersion. Update to ${info.latestVersion}?',
+          style: TextStyle(fontSize: 13, color: ink),
+        ),
+      ],
+    );
+    return Material(
+      color: scheme.primaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 4, 8),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            // On phones the action moves under the text instead of
+            // squeezing it into a narrow column.
+            final stacked = constraints.maxWidth < 480;
+            return Row(
               children: [
-                Text('HomeOps ${info.tag} is available',
-                    style: const TextStyle(fontWeight: FontWeight.w600)),
-                Text(
-                  currentVersion == null
-                      ? 'A newer version was found on GitHub.'
-                      : 'You have $currentVersion. Update to ${info.latestVersion}?',
-                  style: const TextStyle(fontSize: 13),
+                Icon(Icons.system_update_outlined, color: ink),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: stacked
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [message, action],
+                        )
+                      : message,
+                ),
+                if (!stacked) action,
+                IconButton(
+                  icon: Icon(Icons.close, color: ink),
+                  tooltip: 'Dismiss',
+                  onPressed: onDismiss,
                 ),
               ],
-            ),
-          ),
-          if (asset != null)
-            TextButton(
-              onPressed: () => showUpdateFlow(context, info, updater: updater),
-              child: const Text('Update now'),
-            )
-          else
-            TextButton(
-              onPressed: () => launchUrl(Uri.parse(info.htmlUrl),
-                  mode: LaunchMode.externalApplication),
-              child: const Text('View release'),
-            ),
-          IconButton(
-            icon: const Icon(Icons.close),
-            tooltip: 'Dismiss',
-            onPressed: onDismiss,
-          ),
-        ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -224,7 +238,7 @@ class _UpdateFlowDialogState extends State<_UpdateFlowDialog> {
                 constraints: const BoxConstraints(maxHeight: 160),
                 child: SingleChildScrollView(
                   child: SelectableText(body,
-                      style: const TextStyle(color: kText2, fontSize: 13)),
+                      style: context.caption),
                 ),
               ),
             ],
@@ -297,7 +311,7 @@ class _UpdateFlowDialogState extends State<_UpdateFlowDialog> {
           children: [
             Row(
               children: [
-                const Icon(Icons.error_outline, color: kDanger),
+                Icon(Icons.error_outline, color: context.colors.danger),
                 const SizedBox(width: 8),
                 Expanded(child: Text(_error ?? 'Update failed')),
               ],

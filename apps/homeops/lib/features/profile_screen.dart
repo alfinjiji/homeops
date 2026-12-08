@@ -6,6 +6,7 @@ import '../src/format.dart';
 import '../src/models.dart';
 import '../src/theme.dart';
 import '../src/update_check.dart';
+import '../src/widgets.dart';
 import 'update_banner.dart';
 
 /// Own-account page: identity, email/password changes, household, app
@@ -74,32 +75,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
         _error = null;
       });
     } catch (e) {
-      if (mounted) setState(() => _error = 'Could not load profile: $e');
+      if (mounted) {
+        setState(() => _error = 'Could not load profile. ${friendlyError(e)}');
+      }
     }
   }
 
   void _snack(String msg) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-  }
-
-  Future<bool> _confirm(String title, String body, String actionLabel) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: Text(title),
-        content: Text(body),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel')),
-          FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(actionLabel)),
-        ],
-      ),
-    );
-    return ok == true;
+    showSnack(context, msg);
   }
 
   Future<void> _saveName() async {
@@ -120,7 +104,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _snack('Name updated');
     } catch (e) {
       if (mounted) setState(() => _busy = false);
-      _snack('Could not update name: ${_msg(e)}');
+      _snack('Could not update name. ${_msg(e)}');
     }
   }
 
@@ -134,10 +118,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _snack('Enter your current password');
       return;
     }
-    final ok = await _confirm(
-      'Change email?',
-      'You will be signed out on all devices and must log in with the new email ($email).',
-      'Change email',
+    final ok = await confirmDialog(
+      context,
+      title: 'Change email?',
+      message:
+          'You will be signed out on all devices and must log in with the new email ($email).',
+      actionLabel: 'Change email',
     );
     if (!ok || !mounted) return;
     setState(() => _busy = true);
@@ -147,7 +133,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       await widget.onSessionEnded();
     } catch (e) {
       if (mounted) setState(() => _busy = false);
-      _snack('Could not change email: ${_msg(e)}');
+      _snack('Could not change email. ${_msg(e)}');
     }
   }
 
@@ -166,10 +152,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _snack('New passwords do not match');
       return;
     }
-    final ok = await _confirm(
-      'Change password?',
-      'You will be signed out on all devices and must log in again with the new password.',
-      'Change password',
+    final ok = await confirmDialog(
+      context,
+      title: 'Change password?',
+      message: 'You will be signed out on all devices and must log in again with the new password.',
+      actionLabel: 'Change password',
     );
     if (!ok || !mounted) return;
     setState(() => _busy = true);
@@ -179,14 +166,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
       await widget.onSessionEnded();
     } catch (e) {
       if (mounted) setState(() => _busy = false);
-      _snack('Could not change password: ${_msg(e)}');
+      _snack('Could not change password. ${_msg(e)}');
     }
   }
 
   Future<void> _checkUpdatesNow() async {
     try {
-      final current = widget.currentVersion ??
-          (await PackageInfo.fromPlatform()).version;
+      final current =
+          widget.currentVersion ?? (await PackageInfo.fromPlatform()).version;
       final info = await UpdateChecker().checkLatest(current);
       if (!mounted) return;
       if (info == null) {
@@ -195,15 +182,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
         await showUpdateFlow(context, info);
       }
     } catch (e) {
-      _snack('Could not check for updates: ${_msg(e)}');
+      _snack('Could not check for updates. ${_msg(e)}');
     }
   }
 
-  String _msg(Object e) => e is ApiException ? e.message : e.toString();
+  String _msg(Object e) => friendlyError(e);
 
   Widget _visibilityToggle(bool obscure, VoidCallback onTap) {
     return IconButton(
-      icon: Icon(obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+      icon: Icon(
+        obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+      ),
       tooltip: obscure ? 'Show password' : 'Hide password',
       onPressed: onTap,
     );
@@ -213,294 +202,284 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final p = _profile;
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 640),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text('Profile',
-                  style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w600,
-                      color: scheme.onSurface)),
-              const SizedBox(height: 4),
-              Text('Your account on this household server',
-                  style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13)),
+    return PageList(
+      maxWidth: kFormWidth,
+      children: [
+        // A single column child keeps every section built, so focus and
+        // scroll-to-field work across the whole form.
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const PageHeader(
+              title: 'Profile',
+              subtitle: 'Your account on this household server',
+            ),
+            const SizedBox(height: 16),
+            if (widget.updateInfo != null && !_updateDismissed) ...[
+              UpdateBanner(
+                info: widget.updateInfo!,
+                currentVersion: widget.currentVersion,
+                onDismiss: () => setState(() => _updateDismissed = true),
+              ),
               const SizedBox(height: 16),
-              if (widget.updateInfo != null && !_updateDismissed) ...[
-                UpdateBanner(
-                  info: widget.updateInfo!,
-                  currentVersion: widget.currentVersion,
-                  onDismiss: () => setState(() => _updateDismissed = true),
-                ),
-                const SizedBox(height: 16),
-              ],
-              if (_error != null) ...[
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: scheme.errorContainer,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
+            ],
+            if (_error != null) ...[
+              InlineError(_error!),
+              const SizedBox(height: 16),
+            ],
+            if (p == null)
+              const Padding(
+                padding: EdgeInsets.all(32),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else ...[
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
                   child: Row(
                     children: [
-                      Icon(Icons.error_outline,
-                          color: scheme.onErrorContainer, size: 20),
-                      const SizedBox(width: 10),
+                      CircleAvatar(
+                        radius: 30,
+                        backgroundColor: kLink,
+                        foregroundColor: Colors.white,
+                        child: Text(
+                          p.initials,
+                          style: const TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 14),
                       Expanded(
-                          child: Text(_error!,
-                              style: TextStyle(color: scheme.onErrorContainer))),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
-              ],
-              if (p == null)
-                const Padding(
-                  padding: EdgeInsets.all(32),
-                  child: Center(child: CircularProgressIndicator()),
-                )
-              else ...[
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Row(
-                      children: [
-                        CircleAvatar(
-                          radius: 30,
-                          backgroundColor: kLink,
-                          foregroundColor: Colors.white,
-                          child: Text(p.initials,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              p.displayName,
                               style: const TextStyle(
-                                  fontSize: 20, fontWeight: FontWeight.w600)),
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(p.displayName,
-                                  style: const TextStyle(
-                                      fontSize: 17, fontWeight: FontWeight.w600)),
-                              Text(p.email,
-                                  style:
-                                      TextStyle(color: scheme.onSurfaceVariant)),
-                              const SizedBox(height: 4),
-                              Text(
-                                [
-                                  if (p.primaryRole != null)
-                                    p.primaryRole == 'admin' ? 'Admin' : 'Member',
-                                  if (p.createdAt != null)
-                                    'since ${formatDate(p.createdAt)}',
-                                ].join(' · '),
-                                style: TextStyle(
-                                    color: scheme.onSurfaceVariant, fontSize: 13),
+                                fontSize: 17,
+                                fontWeight: FontWeight.w600,
                               ),
-                            ],
-                          ),
+                            ),
+                            Text(
+                              p.email,
+                              style: TextStyle(color: scheme.onSurfaceVariant),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              [
+                                if (p.primaryRole != null)
+                                  p.primaryRole == 'admin' ? 'Admin' : 'Member',
+                                if (p.createdAt != null)
+                                  'since ${formatDate(p.createdAt)}',
+                              ].join(' · '),
+                              style: TextStyle(
+                                color: scheme.onSurfaceVariant,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                const _SectionTitle('Display name'),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        TextField(
-                          controller: _nameCtrl,
-                          decoration: const InputDecoration(labelText: 'Name'),
-                          textInputAction: TextInputAction.done,
-                          onSubmitted: (_) => _busy ? null : _saveName(),
-                        ),
-                        const SizedBox(height: 12),
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: FilledButton(
-                            onPressed: _busy ? null : _saveName,
-                            child: const Text('Save name'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                const _SectionTitle('Change email'),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        TextField(
-                          controller: _newEmailCtrl,
-                          decoration: const InputDecoration(
-                              labelText: 'New email',
-                              prefixIcon: Icon(Icons.mail_outline)),
-                          keyboardType: TextInputType.emailAddress,
-                          autofillHints: const [AutofillHints.email],
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _emailPwCtrl,
-                          decoration: InputDecoration(
-                            labelText: 'Current password',
-                            prefixIcon: const Icon(Icons.lock_outline),
-                            suffixIcon: _visibilityToggle(_obscureEmailPw,
-                                () => setState(() => _obscureEmailPw = !_obscureEmailPw)),
-                          ),
-                          obscureText: _obscureEmailPw,
-                          autofillHints: const [AutofillHints.password],
-                        ),
-                        const SizedBox(height: 12),
-                        const Text(
-                            'You’ll be signed out everywhere and log in with the new email.',
-                            style: TextStyle(fontSize: 13)),
-                        const SizedBox(height: 12),
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: FilledButton(
-                            onPressed: _busy ? null : _changeEmail,
-                            child: const Text('Change email'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                const _SectionTitle('Change password'),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        TextField(
-                          controller: _currentPwCtrl,
-                          decoration: InputDecoration(
-                            labelText: 'Current password',
-                            prefixIcon: const Icon(Icons.lock_outline),
-                            suffixIcon: _visibilityToggle(_obscureCurrent,
-                                () => setState(() => _obscureCurrent = !_obscureCurrent)),
-                          ),
-                          obscureText: _obscureCurrent,
-                          autofillHints: const [AutofillHints.password],
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _newPwCtrl,
-                          decoration: InputDecoration(
-                            labelText: 'New password',
-                            prefixIcon: const Icon(Icons.lock_outline),
-                            suffixIcon: _visibilityToggle(_obscureNew,
-                                () => setState(() => _obscureNew = !_obscureNew)),
-                          ),
-                          obscureText: _obscureNew,
-                          autofillHints: const [AutofillHints.newPassword],
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _confirmPwCtrl,
-                          decoration: InputDecoration(
-                            labelText: 'Confirm new password',
-                            prefixIcon: const Icon(Icons.lock_outline),
-                            suffixIcon: _visibilityToggle(_obscureNew,
-                                () => setState(() => _obscureNew = !_obscureNew)),
-                          ),
-                          obscureText: _obscureNew,
-                          autofillHints: const [AutofillHints.newPassword],
-                          onSubmitted: (_) => _busy ? null : _changePassword(),
-                        ),
-                        const SizedBox(height: 12),
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: FilledButton(
-                            onPressed: _busy ? null : _changePassword,
-                            child: const Text('Change password'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                const _SectionTitle('Household'),
-                Card(
-                  child: Column(
-                    children: [
-                      for (final m in p.memberships)
-                        ListTile(
-                          leading: const Icon(Icons.home_work_outlined),
-                          title: Text(m.householdName),
-                          subtitle: Text(
-                              '${m.role == 'admin' ? 'Admin' : 'Member'} · ${m.timezone} · ${m.currency}'),
-                        ),
+                      ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 16),
-                const _SectionTitle('App'),
-                Card(
+              ),
+              const SectionLabel('Display name'),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
                   child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      ListTile(
-                        leading: const Icon(Icons.info_outline),
-                        title: Text('HomeOps ${widget.currentVersion ?? ''}'),
-                        subtitle: const Text('Installed version'),
+                      TextField(
+                        controller: _nameCtrl,
+                        decoration: const InputDecoration(labelText: 'Name'),
+                        textInputAction: TextInputAction.done,
+                        onSubmitted: (_) => _busy ? null : _saveName(),
                       ),
-                      const Divider(height: 1),
+                      const SizedBox(height: 12),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: FilledButton(
+                          onPressed: _busy ? null : _saveName,
+                          child: const Text('Save name'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SectionLabel('Change email'),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextField(
+                        controller: _newEmailCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'New email',
+                          prefixIcon: Icon(Icons.mail_outline),
+                        ),
+                        keyboardType: TextInputType.emailAddress,
+                        autofillHints: const [AutofillHints.email],
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _emailPwCtrl,
+                        decoration: InputDecoration(
+                          labelText: 'Current password',
+                          prefixIcon: const Icon(Icons.lock_outline),
+                          suffixIcon: _visibilityToggle(
+                            _obscureEmailPw,
+                            () => setState(
+                              () => _obscureEmailPw = !_obscureEmailPw,
+                            ),
+                          ),
+                        ),
+                        obscureText: _obscureEmailPw,
+                        autofillHints: const [AutofillHints.password],
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'You’ll be signed out everywhere and log in with the new email.',
+                        style: context.caption,
+                      ),
+                      const SizedBox(height: 12),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: FilledButton(
+                          onPressed: _busy ? null : _changeEmail,
+                          child: const Text('Change email'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SectionLabel('Change password'),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextField(
+                        controller: _currentPwCtrl,
+                        decoration: InputDecoration(
+                          labelText: 'Current password',
+                          prefixIcon: const Icon(Icons.lock_outline),
+                          suffixIcon: _visibilityToggle(
+                            _obscureCurrent,
+                            () => setState(
+                              () => _obscureCurrent = !_obscureCurrent,
+                            ),
+                          ),
+                        ),
+                        obscureText: _obscureCurrent,
+                        autofillHints: const [AutofillHints.password],
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _newPwCtrl,
+                        decoration: InputDecoration(
+                          labelText: 'New password',
+                          prefixIcon: const Icon(Icons.lock_outline),
+                          suffixIcon: _visibilityToggle(
+                            _obscureNew,
+                            () => setState(() => _obscureNew = !_obscureNew),
+                          ),
+                        ),
+                        obscureText: _obscureNew,
+                        autofillHints: const [AutofillHints.newPassword],
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _confirmPwCtrl,
+                        decoration: InputDecoration(
+                          labelText: 'Confirm new password',
+                          prefixIcon: const Icon(Icons.lock_outline),
+                          suffixIcon: _visibilityToggle(
+                            _obscureNew,
+                            () => setState(() => _obscureNew = !_obscureNew),
+                          ),
+                        ),
+                        obscureText: _obscureNew,
+                        autofillHints: const [AutofillHints.newPassword],
+                        onSubmitted: (_) => _busy ? null : _changePassword(),
+                      ),
+                      const SizedBox(height: 12),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: FilledButton(
+                          onPressed: _busy ? null : _changePassword,
+                          child: const Text('Change password'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SectionLabel('Household'),
+              Card(
+                child: Column(
+                  children: [
+                    for (final m in p.memberships)
                       ListTile(
-                        leading: const Icon(Icons.system_update_outlined),
-                        title: const Text('Updates'),
-                        subtitle: Text(widget.updateInfo == null
+                        leading: const Icon(Icons.home_work_outlined),
+                        title: Text(m.householdName),
+                        subtitle: Text(
+                          '${m.role == 'admin' ? 'Admin' : 'Member'} · ${m.timezone} · ${m.currency}',
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SectionLabel('App'),
+              Card(
+                child: Column(
+                  children: [
+                    ListTile(
+                      leading: const Icon(Icons.info_outline),
+                      title: Text('HomeOps ${widget.currentVersion ?? ''}'),
+                      subtitle: const Text('Installed version'),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.system_update_outlined),
+                      title: const Text('Updates'),
+                      subtitle: Text(
+                        widget.updateInfo == null
                             ? 'No update found at startup — check manually anytime.'
-                            : 'HomeOps ${widget.updateInfo!.tag} is available'),
-                        trailing: TextButton(
-                          onPressed: _busy ? null : _checkUpdatesNow,
-                          child: const Text('Check now'),
-                        ),
+                            : 'HomeOps ${widget.updateInfo!.tag} is available',
                       ),
-                    ],
-                  ),
+                      trailing: TextButton(
+                        onPressed: _busy ? null : _checkUpdatesNow,
+                        child: const Text('Check now'),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 16),
-                OutlinedButton.icon(
-                  onPressed: _busy
-                      ? null
-                      : () async {
-                          await widget.api.logout();
-                          await widget.onSessionEnded();
-                        },
-                  icon: const Icon(Icons.logout, color: kDanger),
-                  label: const Text('Log out',
-                      style: TextStyle(color: kDanger)),
-                ),
-              ],
+              ),
+              const SizedBox(height: 24),
+              OutlinedButton.icon(
+                onPressed: _busy
+                    ? null
+                    : () async {
+                        await widget.api.logout();
+                        await widget.onSessionEnded();
+                      },
+                style: OutlinedButton.styleFrom(foregroundColor: scheme.error),
+                icon: const Icon(Icons.logout, size: 18),
+                label: const Text('Log out'),
+              ),
             ],
-          ),
+          ],
         ),
-      ),
-    );
-  }
-}
-
-class _SectionTitle extends StatelessWidget {
-  final String text;
-  const _SectionTitle(this.text);
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Text(text, style: const TextStyle(fontWeight: FontWeight.w600)),
+      ],
     );
   }
 }

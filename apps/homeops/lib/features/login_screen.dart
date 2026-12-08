@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../src/api_client.dart';
 import '../src/theme.dart';
 import '../src/update_check.dart';
+import '../src/widgets.dart';
 import 'update_banner.dart';
 
 /// Reachability probe for the server URL field: GET `<url>/health`.
@@ -162,7 +163,7 @@ class _LoginScreenState extends State<LoginScreen> {
         _connectionExpanded = true;
       });
     } catch (e) {
-      setState(() => _error = e.toString());
+      setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -202,14 +203,6 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 28),
                   SegmentedButton<bool>(
-                    style: SegmentedButton.styleFrom(
-                      // Brand blue (as in the original design) for the
-                      // selected segment, in both light and dark modes.
-                      selectedForegroundColor: Colors.white,
-                      selectedBackgroundColor: kLink,
-                      foregroundColor: scheme.onSurfaceVariant,
-                      side: BorderSide(color: scheme.outlineVariant),
-                    ),
                     segments: const [
                       ButtonSegment(
                           value: false,
@@ -314,26 +307,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ],
                   if (_error != null) ...[
                     const SizedBox(height: 14),
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: scheme.errorContainer,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Icon(Icons.error_outline,
-                              color: scheme.onErrorContainer, size: 20),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(_error!,
-                                style:
-                                    TextStyle(color: scheme.onErrorContainer)),
-                          ),
-                        ],
-                      ),
-                    ),
+                    InlineError(_error!),
                   ],
                   const SizedBox(height: 18),
                   FilledButton(
@@ -467,11 +441,9 @@ class _ConnectionCardState extends State<_ConnectionCard> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final okColor = dark ? const Color(0xFF7BD88F) : const Color(0xFF1E7A3C);
-    final badColor = dark ? const Color(0xFFF2A9A9) : scheme.error;
+    final okColor = context.colors.success;
+    final badColor = context.colors.danger;
     return Card(
-      margin: EdgeInsets.zero,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(14, 10, 6, 12),
         child: Column(
@@ -599,12 +571,7 @@ class _ConnectionCardState extends State<_ConnectionCard> {
 
 /// ⓘ sheet: how to reach your HomeOps server from this device.
 void showServerConnectionHelp(BuildContext context) {
-  showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
-    builder: (_) => const _ConnectionHelpSheet(),
-  );
+  showAppModal<void>(context, (_) => const _ConnectionHelpSheet());
 }
 
 class _ConnectionHelpSheet extends StatelessWidget {
@@ -615,7 +582,7 @@ class _ConnectionHelpSheet extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return SafeArea(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+        padding: EdgeInsets.fromLTRB(20, context.isWide ? 20 : 0, 20, 24),
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,

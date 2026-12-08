@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../src/api_client.dart';
 import '../src/models.dart';
+
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../src/theme.dart';
@@ -52,31 +53,150 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   bool get _isAdmin => widget.api.userRole == 'admin';
 
+  void _saveUrl() {
+    final url = _urlCtrl.text.trim().replaceAll(RegExp(r'/$'), '');
+    if (url.isEmpty || !url.startsWith('http')) {
+      _snack('Enter a valid http(s) URL');
+      return;
+    }
+    widget.onBaseUrlChanged(url);
+    _snack('Server URL saved. Reconnecting…');
+  }
+
+  static String _role(String? role) => role == 'admin' ? 'Admin' : 'Member';
+
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(16),
+    return PageList(
+      maxWidth: kFormWidth,
       children: [
-        const Text('Settings',
-            style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
-        const SizedBox(height: 2),
-        const Text('Household, members and notifications.',
-            style: TextStyle(color: kText3, fontSize: 13)),
-        const SectionLabel('Server'),
+        const PageHeader(
+          title: 'Settings',
+          subtitle: 'Household, members and notifications.',
+        ),
+        const SectionLabel('Household'),
+        FutureBuilder<(Household, List<Member>)>(
+          future: _future,
+          builder: (context, snap) {
+            if (snap.connectionState != ConnectionState.done) {
+              return const Card(
+                child: SizedBox(
+                  height: 90,
+                  child: Center(child: CircularProgressIndicator()),
+                ),
+              );
+            }
+            if (snap.hasError || snap.data == null) {
+              return Card(
+                child: ListTile(
+                  title: const Text('Couldn’t load household'),
+                  trailing: TextButton(
+                    onPressed: () => setState(_load),
+                    child: const Text('Retry'),
+                  ),
+                ),
+              );
+            }
+            final (household, members) = snap.data!;
+            return GroupCard(
+              children: [
+                ListTile(
+                  leading: const IconBadge(Icons.home_work_outlined),
+                  title: Text(household.name),
+                  subtitle: Text(
+                    '${household.timezone} · ${household.defaultCurrency}',
+                  ),
+                ),
+                for (final m in members)
+                  ListTile(
+                    leading: CircleAvatar(
+                      radius: 20,
+                      backgroundColor: Theme.of(context)
+                          .colorScheme
+                          .primaryContainer,
+                      foregroundColor: Theme.of(context)
+                          .colorScheme
+                          .onPrimaryContainer,
+                      child: Text(
+                        m.displayName.isEmpty
+                            ? '?'
+                            : m.displayName[0].toUpperCase(),
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    title: Text(
+                      m.email == widget.api.userEmail
+                          ? '${m.displayName} (you)'
+                          : m.displayName,
+                    ),
+                    subtitle: Text(
+                      '${m.email} · ${_role(m.role)}'
+                      '${m.telegramLinked ? ' · Telegram linked' : ''}'
+                      '${m.isActive ? '' : ' · inactive'}',
+                    ),
+                    trailing: _isAdmin && m.email != widget.api.userEmail
+                        ? PopupMenuButton<String>(
+                            tooltip: 'Manage ${m.displayName}',
+                            onSelected: (v) => _memberAction(m, v),
+                            itemBuilder: (_) => [
+                              PopupMenuItem(
+                                value: m.role == 'admin' ? 'member' : 'admin',
+                                child: Text(
+                                  m.role == 'admin'
+                                      ? 'Make member'
+                                      : 'Make admin',
+                                ),
+                              ),
+                              PopupMenuItem(
+                                value: m.isActive ? 'deactivate' : 'activate',
+                                child: Text(
+                                  m.isActive ? 'Deactivate' : 'Activate',
+                                ),
+                              ),
+                            ],
+                          )
+                        : null,
+                  ),
+                if (_isAdmin)
+                  ListTile(
+                    leading: const IconBadge(Icons.person_add_outlined),
+                    title: const Text('Invite member'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: _inviteDialog,
+                  ),
+              ],
+            );
+          },
+        ),
+        const SectionLabel('Notifications'),
+        GroupCard(
+          children: [
+            ListTile(
+              leading: const IconBadge(Icons.notifications_outlined),
+              title: const Text('On this device'),
+              subtitle: const Text('Bills, expiries and reminders.'),
+              trailing: StatusPill(label: 'On', color: context.colors.success),
+            ),
+            ListTile(
+              leading: const IconBadge(Icons.send_outlined),
+              title: const Text('Telegram'),
+              subtitle: const Text(
+                'Get reminders even when the app is closed.',
+              ),
+              trailing: TextButton(
+                onPressed: _telegramLinkDialog,
+                child: const Text('Link'),
+              ),
+            ),
+          ],
+        ),
+        const SectionLabel('Server connection'),
         Card(
           child: Padding(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text('HomeOps server URL',
-                    style: TextStyle(fontWeight: FontWeight.w600)),
-                const SizedBox(height: 4),
-                const Text(
-                  'Your home server over LAN/VPN, e.g. http://homeops.tailnet.ts.net:8080 or http://192.168.1.50:8080',
-                  style: TextStyle(color: kText3, fontSize: 13),
-                ),
-                const SizedBox(height: 10),
                 TextField(
                   controller: _urlCtrl,
                   decoration: const InputDecoration(
@@ -85,144 +205,49 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     prefixIcon: Icon(Icons.link),
                   ),
                   keyboardType: TextInputType.url,
+                  onSubmitted: (_) => _saveUrl(),
                 ),
-                const SizedBox(height: 6),
-                Text('Changing the server signs you out and reconnects to the new address.',
-                    style: TextStyle(
-                        fontSize: 13,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                const SizedBox(height: 8),
+                Text(
+                  'Your LAN or VPN address. Changing it signs you out and reconnects.',
+                  style: context.caption,
+                ),
                 const SizedBox(height: 12),
                 Align(
                   alignment: Alignment.centerRight,
-                  child: SizedBox(
-                    width: 220,
-                    child: FilledButton(
-                      onPressed: () {
-                        final url =
-                            _urlCtrl.text.trim().replaceAll(RegExp(r'/$'), '');
-                        if (url.isEmpty || !url.startsWith('http')) {
-                          _snack('Enter a valid http(s) URL');
-                          return;
-                        }
-                        widget.onBaseUrlChanged(url);
-                        _snack('Server URL saved. Reconnecting…');
-                      },
-                      child: const Text('Save server URL'),
-                    ),
+                  child: FilledButton(
+                    onPressed: _saveUrl,
+                    child: const Text('Save server URL'),
                   ),
                 ),
               ],
             ),
           ),
         ),
-        const SectionLabel('Household'),
-        FutureBuilder<(Household, List<Member>)>(
-          future: _future,
-          builder: (context, snap) {
-            if (snap.connectionState != ConnectionState.done) {
-              return const Card(child: SizedBox(height: 90, child: Center(child: CircularProgressIndicator())));
-            }
-            if (snap.hasError || snap.data == null) {
-              return Card(
-                child: ListTile(
-                  title: const Text('Couldn’t load household'),
-                  trailing: TextButton(
-                      onPressed: () => setState(_load), child: const Text('Retry')),
-                ),
-              );
-            }
-            final (household, members) = snap.data!;
-            return Card(
-              child: Column(
-                children: [
-                  ListTile(
-                    title: Text(household.name),
-                    subtitle: Text(
-                        '${household.timezone} · ${household.defaultCurrency} · signed in as ${widget.api.userEmail ?? ''} (${widget.api.userRole ?? 'member'})'),
-                  ),
-                  const Divider(height: 1),
-                  for (final m in members)
-                    ListTile(
-                      title: Text(m.displayName),
-                      subtitle: Text('${m.email} · ${m.role}'
-                          '${m.telegramLinked ? ' · Telegram linked' : ''}'
-                          '${m.isActive ? '' : ' · inactive'}'),
-                      trailing: _isAdmin && m.email != widget.api.userEmail
-                          ? PopupMenuButton<String>(
-                              onSelected: (v) => _memberAction(m, v),
-                              itemBuilder: (_) => [
-                                PopupMenuItem(
-                                    value: m.role == 'admin' ? 'member' : 'admin',
-                                    child: Text(m.role == 'admin'
-                                        ? 'Make member'
-                                        : 'Make admin')),
-                                PopupMenuItem(
-                                    value: m.isActive ? 'deactivate' : 'activate',
-                                    child: Text(m.isActive ? 'Deactivate' : 'Activate')),
-                              ],
-                            )
-                          : null,
-                    ),
-                  if (_isAdmin)
-                    ListTile(
-                      leading: const Icon(Icons.person_add_outlined),
-                      title: const Text('Invite member'),
-                      onTap: _inviteDialog,
-                    ),
-                ],
+        const SectionLabel('App and session'),
+        GroupCard(
+          children: [
+            ListTile(
+              leading: const IconBadge(Icons.system_update_outlined),
+              title: const Text('Check for updates'),
+              subtitle: const Text('Also checked automatically on startup.'),
+              trailing: TextButton(
+                onPressed: _checkUpdatesManual,
+                child: const Text('Check now'),
               ),
-            );
-          },
-        ),
-        const SectionLabel('Notifications'),
-        Card(
-          child: Column(
-            children: [
-              const ListTile(
-                title: Text('On this device'),
-                subtitle: Text('Local notifications for bills, expiries and reminders (scheduled from synced data).'),
-                trailing: StatusPill(label: 'On', color: kSuccess),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                title: const Text('Telegram'),
-                subtitle: const Text(
-                    'Link this account to get reminders in Telegram even when the app is closed.'),
-                trailing: TextButton(
-                  onPressed: _telegramLinkDialog,
-                  child: const Text('Link'),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SectionLabel('App updates'),
-        Card(
-          child: ListTile(
-            title: const Text('Check for updates'),
-            subtitle: const Text(
-                'Looks up the latest HomeOps release on GitHub. The app also checks automatically on startup.'),
-            trailing: TextButton(
-              onPressed: _checkUpdatesManual,
-              child: const Text('Check now'),
             ),
-          ),
-        ),
-        const SectionLabel('Session'),
-        Card(
-          child: ListTile(
-            leading: const Icon(Icons.logout, color: kDanger),
-            title: const Text('Log out', style: TextStyle(color: kDanger)),
-            onTap: () async {
-              await widget.api.logout();
-              widget.onLogout();
-            },
-          ),
-        ),
-        const SizedBox(height: 12),
-        const Text(
-          'Server management (containers, start/stop/restart) is in the Server tab.',
-          style: TextStyle(color: kText3, fontSize: 13),
+            ListTile(
+              leading: IconBadge(Icons.logout, color: context.colors.danger),
+              title: Text(
+                'Log out',
+                style: TextStyle(color: context.colors.danger),
+              ),
+              onTap: () async {
+                await widget.api.logout();
+                widget.onLogout();
+              },
+            ),
+          ],
         ),
       ],
     );
@@ -239,9 +264,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
     if (!mounted) return;
     if (info == null) {
-      _snack(current.isEmpty
-          ? 'Could not check for updates (offline?)'
-          : 'You’re up to date ($current)');
+      _snack(
+        current.isEmpty
+            ? 'Could not check for updates (offline?)'
+            : 'You’re up to date ($current)',
+      );
       return;
     }
     await showUpdateFlow(context, info);
@@ -249,7 +276,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   void _snack(String msg) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    showSnack(context, msg);
   }
 
   Future<void> _memberAction(Member m, String action) async {
@@ -261,48 +288,96 @@ class _SettingsScreenState extends State<SettingsScreen> {
       }
       setState(_load);
     } catch (e) {
-      _snack('Could not update member: $e');
+      _snack('Could not update the member. ${friendlyError(e)}');
     }
   }
 
+  /// Submits in place: errors stay in the dialog with the input intact.
   Future<void> _inviteDialog() async {
     final emailCtrl = TextEditingController();
     String role = 'member';
-    final ok = await showDialog<bool>(
+    bool busy = false;
+    String? error;
+    final res = await showDialog<Map<String, dynamic>>(
       context: context,
       builder: (_) => StatefulBuilder(
-        builder: (context, setLocal) => AlertDialog(
-          title: const Text('Invite member'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: emailCtrl,
-                decoration: const InputDecoration(labelText: 'Email'),
-                keyboardType: TextInputType.emailAddress,
-                autofocus: true,
+        builder: (context, setLocal) {
+          Future<void> submit() async {
+            final email = emailCtrl.text.trim();
+            if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+              setLocal(() => error = 'Enter a valid email address');
+              return;
+            }
+            setLocal(() {
+              busy = true;
+              error = null;
+            });
+            try {
+              final created = await widget.api.createInvite(email, role);
+              if (context.mounted) Navigator.pop(context, created);
+            } catch (e) {
+              setLocal(() {
+                busy = false;
+                error = friendlyError(e);
+              });
+            }
+          }
+
+          return AlertDialog(
+            title: const Text('Invite member'),
+            content: DialogBody(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.only(top: 6),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(
+                      controller: emailCtrl,
+                      decoration: const InputDecoration(labelText: 'Email'),
+                      keyboardType: TextInputType.emailAddress,
+                      autofocus: true,
+                      onSubmitted: (_) => submit(),
+                    ),
+                    const SizedBox(height: 14),
+                    DropdownButtonFormField<String>(
+                      isExpanded: true,
+                      initialValue: role,
+                      decoration: const InputDecoration(labelText: 'Role'),
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'member',
+                          child: Text('Member'),
+                        ),
+                        DropdownMenuItem(value: 'admin', child: Text('Admin')),
+                      ],
+                      onChanged: (v) => setLocal(() => role = v ?? 'member'),
+                    ),
+                    if (error != null) ...[
+                      const SizedBox(height: 12),
+                      InlineError(error!),
+                    ],
+                  ],
+                ),
               ),
-              DropdownButtonFormField<String>(
-                initialValue: role,
-                decoration: const InputDecoration(labelText: 'Role'),
-                items: const [
-                  DropdownMenuItem(value: 'member', child: Text('Member')),
-                  DropdownMenuItem(value: 'admin', child: Text('Admin')),
-                ],
-                onChanged: (v) => setLocal(() => role = v ?? 'member'),
+            ),
+            actions: [
+              TextButton(
+                onPressed: busy ? null : () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: busy ? null : submit,
+                child: busy
+                    ? const BusyIndicator()
+                    : const Text('Create invite'),
               ),
             ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Create invite')),
-          ],
-        ),
+          );
+        },
       ),
     );
-    if (ok != true || !mounted) return;
+    if (res == null || !mounted) return;
     try {
-      final res = await widget.api.createInvite(emailCtrl.text.trim(), role);
       final code = res['code']?.toString() ?? '';
       if (!mounted) return;
       await showDialog<void>(
@@ -313,9 +388,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Share this code with the new member. It expires in 48 hours.'),
+              const Text(
+                'Share this code with the new member. It expires in 48 hours.',
+              ),
               const SizedBox(height: 12),
-              SelectableText(code, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
+              SelectableText(
+                code,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 16,
+                ),
+              ),
             ],
           ),
           actions: [
@@ -331,7 +414,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
       setState(_load);
     } catch (e) {
-      _snack('Could not create invite: $e');
+      _snack('Could not show the invite. ${friendlyError(e)}');
     }
   }
 
@@ -348,13 +431,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Send this code to your HomeOps Telegram bot within 10 minutes:'),
+              const Text(
+                'Send this code to your HomeOps Telegram bot within 10 minutes:',
+              ),
               const SizedBox(height: 12),
-              SelectableText('/link $code',
-                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 18)),
+              SelectableText(
+                '/link $code',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 18,
+                ),
+              ),
               const SizedBox(height: 8),
-              const Text('Then the linked account receives bill, expiry and low-stock alerts in Telegram.',
-                  style: TextStyle(color: kText3, fontSize: 13)),
+              const Text(
+                'Then the linked account receives bill, expiry and low-stock alerts in Telegram.',
+                style: TextStyle(fontSize: 13),
+              ),
             ],
           ),
           actions: [
@@ -365,13 +457,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
               },
               child: const Text('Copy code'),
             ),
-            FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Done')),
+            FilledButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Done'),
+            ),
           ],
         ),
       );
       setState(_load);
     } catch (e) {
-      _snack('Could not create link code: $e');
+      _snack('Could not create a link code. ${friendlyError(e)}');
     }
   }
 }

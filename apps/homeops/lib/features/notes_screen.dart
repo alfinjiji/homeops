@@ -24,36 +24,68 @@ class _NotesScreenState extends State<NotesScreen> {
     _future = widget.api.getNotes();
   }
 
-  void _reload() =>
-      setState(() {
-        _future = widget.api.getNotes(search: _search);
-      });
+  final _searchCtrl = TextEditingController();
+
+  void _reload() {
+    setState(() {
+      _future = widget.api.getNotes(search: _search);
+    });
+  }
+
+  void _runSearch(String value) {
+    _search = value;
+    _reload();
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final wide = context.isWide;
     return Scaffold(
       body: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+          PageHeaderBar(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Notes',
-                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 2),
-                const Text('Shared household notes · pinned first.',
-                    style: TextStyle(color: kText3, fontSize: 13)),
-                const SizedBox(height: 12),
+                PageHeader(
+                  title: 'Notes',
+                  subtitle: 'Shared with your household · pinned first.',
+                  actions: [
+                    if (wide)
+                      FilledButton.icon(
+                        onPressed: () => _editDialog(null),
+                        icon: const Icon(Icons.add, size: 18),
+                        label: const Text('New note'),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 16),
                 TextField(
-                  decoration: const InputDecoration(
-                    prefixIcon: Icon(Icons.search),
-                    hintText: 'Search notes',
+                  controller: _searchCtrl,
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.search),
+                    hintText: 'Search notes, then press Enter',
+                    suffixIcon: ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: _searchCtrl,
+                      builder: (_, value, _) => value.text.isEmpty
+                          ? const SizedBox.shrink()
+                          : IconButton(
+                              icon: const Icon(Icons.close),
+                              tooltip: 'Clear search',
+                              onPressed: () {
+                                _searchCtrl.clear();
+                                _runSearch('');
+                              },
+                            ),
+                    ),
                   ),
-                  onSubmitted: (v) {
-                    _search = v;
-                    _reload();
-                  },
+                  onSubmitted: _runSearch,
                 ),
               ],
             ),
@@ -67,83 +99,132 @@ class _NotesScreenState extends State<NotesScreen> {
               child: AsyncBody<List<Note>>(
                 future: _future,
                 isEmpty: (n) => n.isEmpty,
-                empty: const EmptyState(
-                  icon: Icons.note_alt_outlined,
-                  title: 'No notes yet',
-                  message: 'Write down the stuff everyone forgets — contacts, instructions, ideas.',
-                ),
+                empty: _search.isEmpty
+                    ? EmptyState(
+                        icon: Icons.note_alt_outlined,
+                        title: 'No notes yet',
+                        message: 'Write down the stuff everyone forgets — contacts, instructions, ideas.',
+                        actionLabel: 'Write a note',
+                        onAction: () => _editDialog(null),
+                      )
+                    : const EmptyState(
+                        icon: Icons.search_off,
+                        title: 'No matches',
+                        message: 'No notes match your search.',
+                      ),
                 onRetry: _reload,
-                builder: (context, notes) {
-                  final width = MediaQuery.of(context).size.width;
-                  final cols = width >= 1100 ? 3 : (width >= 720 ? 2 : 1);
-                  return GridView.builder(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: cols,
-                      crossAxisSpacing: 12,
-                      mainAxisSpacing: 12,
-                      childAspectRatio: cols == 1 ? 2.6 : 1.6,
+                builder: (context, notes) => PageList(
+                  children: [
+                    const SizedBox(height: 4),
+                    // Columns with natural card heights, so short notes do
+                    // not leave voids and long ones are not clipped.
+                    LayoutBuilder(
+                      builder: (context, c) {
+                        final cols = c.maxWidth >= 840
+                            ? 3
+                            : (c.maxWidth >= 540 ? 2 : 1);
+                        return Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            for (var col = 0; col < cols; col++) ...[
+                              if (col > 0) const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    for (
+                                      var i = col;
+                                      i < notes.length;
+                                      i += cols
+                                    )
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 12,
+                                        ),
+                                        child: _noteCard(notes[i]),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ],
+                        );
+                      },
                     ),
-                    itemCount: notes.length,
-                    itemBuilder: (_, i) => _noteCard(notes[i]),
-                  );
-                },
+                  ],
+                ),
               ),
             ),
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _editDialog(null),
-        icon: const Icon(Icons.add),
-        label: const Text('New note'),
-      ),
+      floatingActionButton: wide
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: () => _editDialog(null),
+              icon: const Icon(Icons.add),
+              label: const Text('New note'),
+            ),
     );
   }
 
   Widget _noteCard(Note n) {
     return Card(
       child: InkWell(
-        borderRadius: BorderRadius.circular(12),
         onTap: () => _editDialog(n),
         child: Padding(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
                   Expanded(
-                    child: Text(n.title,
-                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis),
+                    child: Text(
+                      n.title,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 15,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                  if (n.pinned) const StatusPill(label: 'Pinned', color: kSuccess),
+                  if (n.pinned)
+                    Icon(
+                      Icons.push_pin,
+                      size: 18,
+                      color: context.colors.info,
+                      semanticLabel: 'Pinned',
+                    ),
                 ],
               ),
-              const SizedBox(height: 6),
-              Expanded(
-                child: Text(
+              if (n.body.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
                   n.body,
-                  style: const TextStyle(color: kText2),
-                  maxLines: 4,
+                  style: const TextStyle(height: 1.4),
+                  maxLines: 8,
                   overflow: TextOverflow.ellipsis,
                 ),
-              ),
-              if (n.tags.isNotEmpty)
+              ],
+              if (n.tags.isNotEmpty) ...[
+                const SizedBox(height: 12),
                 Wrap(
                   spacing: 6,
-                  children: n.tags
-                      .map((t) => Chip(
-                            label: Text(t, style: const TextStyle(fontSize: 12)),
-                            visualDensity: VisualDensity.compact,
-                          ))
-                      .toList(),
+                  runSpacing: 6,
+                  children: [
+                    for (final t in n.tags)
+                      StatusPill(label: t, color: context.colors.muted),
+                  ],
                 ),
-              const SizedBox(height: 6),
-              Text('Updated ${formatDate(n.updatedAt)}',
-                  style: const TextStyle(color: kText3, fontSize: 12)),
+              ],
+              const SizedBox(height: 12),
+              Text(
+                'Updated ${formatDate(n.updatedAt)}',
+                style: context.caption.copyWith(fontSize: 12),
+              ),
             ],
           ),
         ),
@@ -154,7 +235,9 @@ class _NotesScreenState extends State<NotesScreen> {
   Future<void> _editDialog(Note? existing) async {
     final titleCtrl = TextEditingController(text: existing?.title ?? '');
     final bodyCtrl = TextEditingController(text: existing?.body ?? '');
-    final tagsCtrl = TextEditingController(text: (existing?.tags ?? []).join(', '));
+    final tagsCtrl = TextEditingController(
+      text: (existing?.tags ?? []).join(', '),
+    );
     var pinned = existing?.pinned ?? false;
     bool busy = false;
     String? dialogError;
@@ -170,46 +253,48 @@ class _NotesScreenState extends State<NotesScreen> {
       builder: (_) => StatefulBuilder(
         builder: (context, setLocal) => AlertDialog(
           title: Text(existing == null ? 'New note' : 'Edit note'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: titleCtrl,
-                  decoration: const InputDecoration(labelText: 'Title'),
-                  autofocus: existing == null,
-                ),
-                const SizedBox(height: 14),
-                TextField(
-                  controller: bodyCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Body',
-                    alignLabelWithHint: true,
-                    hintText: 'Write something…',
+          content: DialogBody(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 6),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: titleCtrl,
+                    decoration: const InputDecoration(labelText: 'Title'),
+                    autofocus: existing == null,
                   ),
-                  minLines: 3,
-                  maxLines: 8,
-                ),
-                const SizedBox(height: 14),
-                TextField(
-                  controller: tagsCtrl,
-                  decoration: const InputDecoration(
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: bodyCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Body',
+                      alignLabelWithHint: true,
+                      hintText: 'Write something…',
+                    ),
+                    minLines: 3,
+                    maxLines: 8,
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: tagsCtrl,
+                    decoration: const InputDecoration(
                       labelText: 'Tags',
-                      hintText: 'comma, separated'),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Pin to top'),
-                  value: pinned,
-                  onChanged: busy ? null : (v) => setLocal(() => pinned = v),
-                ),
-                if (dialogError != null) ...[
-                  const SizedBox(height: 8),
-                  Text(dialogError!,
-                      style: TextStyle(
-                          color: Theme.of(context).colorScheme.error)),
+                      hintText: 'comma, separated',
+                    ),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Pin to top'),
+                    value: pinned,
+                    onChanged: busy ? null : (v) => setLocal(() => pinned = v),
+                  ),
+                  if (dialogError != null) ...[
+                    const SizedBox(height: 8),
+                    InlineError(dialogError!),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
           actions: [
@@ -218,6 +303,15 @@ class _NotesScreenState extends State<NotesScreen> {
                 onPressed: busy
                     ? null
                     : () async {
+                        final sure = await confirmDialog(
+                          context,
+                          title: 'Archive this note?',
+                          message:
+                              '“${existing.title}” will be removed from the notes list.',
+                          actionLabel: 'Archive',
+                          destructive: true,
+                        );
+                        if (!sure || !context.mounted) return;
                         setLocal(() {
                           busy = true;
                           dialogError = null;
@@ -228,16 +322,19 @@ class _NotesScreenState extends State<NotesScreen> {
                         } catch (e) {
                           setLocal(() {
                             busy = false;
-                            dialogError =
-                                e is ApiException ? e.message : e.toString();
+                            dialogError = friendlyError(e);
                           });
                         }
                       },
-                child: const Text('Archive', style: TextStyle(color: kDanger)),
+                style: TextButton.styleFrom(
+                  foregroundColor: Theme.of(context).colorScheme.error,
+                ),
+                child: const Text('Archive'),
               ),
             TextButton(
-                onPressed: busy ? null : () => Navigator.pop(context, false),
-                child: const Text('Cancel')),
+              onPressed: busy ? null : () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
             FilledButton(
               onPressed: busy
                   ? null
@@ -266,17 +363,11 @@ class _NotesScreenState extends State<NotesScreen> {
                       } catch (e) {
                         setLocal(() {
                           busy = false;
-                          dialogError =
-                              e is ApiException ? e.message : e.toString();
+                          dialogError = friendlyError(e);
                         });
                       }
                     },
-              child: busy
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Text('Save'),
+              child: busy ? const BusyIndicator() : const Text('Save'),
             ),
           ],
         ),
