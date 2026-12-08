@@ -3,6 +3,32 @@ import 'package:homeops/src/app_updater.dart';
 import 'package:homeops/src/update_check.dart';
 
 void main() {
+  group('restartExecutableCandidates', () {
+    test('strips the (deleted) suffix Linux adds after apt replaces the binary', () {
+      expect(
+        restartExecutableCandidates('/opt/homeops/homeops (deleted)',
+            usrBinLauncherExists: false),
+        ['/opt/homeops/homeops'],
+      );
+    });
+
+    test('prefers the stable /usr/bin launcher when present', () {
+      expect(
+        restartExecutableCandidates('/opt/homeops/homeops (deleted)',
+            usrBinLauncherExists: true),
+        ['/usr/bin/homeops', '/opt/homeops/homeops'],
+      );
+    });
+
+    test('passes a normal path through unchanged', () {
+      expect(
+        restartExecutableCandidates('/opt/homeops/homeops',
+            usrBinLauncherExists: false),
+        ['/opt/homeops/homeops'],
+      );
+    });
+  });
+
   group('parseSha256Sums', () {
     test('parses hashes and filenames, skips junk lines', () {
       final invalid = 'a' * 63;

@@ -8,6 +8,21 @@ import 'package:path_provider/path_provider.dart';
 
 import 'update_check.dart';
 
+/// Executable paths to try when relaunching after a self-update, in order.
+/// Strips Linux's ` (deleted)` suffix from a replaced binary's resolved
+/// path, and prefers the stable `/usr/bin/homeops` launcher when present
+/// (it execs the newly installed `/opt/homeops/homeops`).
+List<String> restartExecutableCandidates(
+  String resolvedExecutable, {
+  required bool usrBinLauncherExists,
+}) {
+  final stripped = resolvedExecutable.replaceAll(RegExp(r' \(deleted\)$'), '');
+  final out = <String>[];
+  if (usrBinLauncherExists) out.add('/usr/bin/homeops');
+  if (!out.contains(stripped)) out.add(stripped);
+  return out;
+}
+
 class AppUpdaterException implements Exception {
   final String message;
   final String? manualCommand;
@@ -152,11 +167,33 @@ class AppUpdater {
   }
 
   /// Relaunches the (newly installed) executable and exits this process.
+  ///
+  /// After an apt upgrade replaces the running binary, Linux reports
+  /// `Platform.resolvedExecutable` as `/path/to/homeops (deleted)` — trying
+  /// to exec that literal path fails with ENOENT (the bug seen in the wild:
+  /// install succeeded, restart threw ProcessException). So: strip the
+  /// suffix, and prefer the stable `/usr/bin/homeops` launcher when present.
   Future<void> restartApp() async {
-    final exe = Platform.resolvedExecutable;
-    await Process.start(exe, const [], mode: ProcessStartMode.detachedWithStdio);
-    await Future<void>.delayed(const Duration(milliseconds: 350));
-    exit(0);
+    final candidates = restartExecutableCandidates(
+      Platform.resolvedExecutable,
+      usrBinLauncherExists:
+          Platform.isLinux && await File('/usr/bin/homeops').exists(),
+    );
+    Object? lastError;
+    for (final exe in candidates) {
+      try {
+        await Process.start(exe, const [],
+            mode: ProcessStartMode.detachedWithStdio);
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+        exit(0);
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    throw AppUpdaterException(
+      'Update installed, but the app could not restart automatically ($lastError). Please reopen HomeOps.',
+      manualCommand: candidates.first,
+    );
   }
 
   /// Android: hands the APK to the system installer. Returns true when the
