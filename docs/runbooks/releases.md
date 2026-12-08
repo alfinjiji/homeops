@@ -41,7 +41,9 @@ homeops                                        # or launch from your app menu
   fine; GPG apt-repository signing is a follow-up once a signing key exists.
 - Update flow (since 0.1.1 notify; since 0.1.3 in-app install): the app checks
   GitHub's latest release on startup **and on the login screen when logged
-  out** (throttled to one check per 12 h, cached), and shows an
+  out** (positive verdicts cached 12 h and re-validated against the
+  running version; negative verdicts only 30 min, so a release published
+  minutes after a check still surfaces promptly), and shows an
   *Update available* banner. **Update now** downloads the platform asset
   with progress, verifies it against the release's `sha256sums.txt`, then:
   Linux — installs via `pkexec apt-get install -y <deb>` (graphical sudo
