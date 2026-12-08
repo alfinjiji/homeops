@@ -8,7 +8,10 @@ import '../src/widgets.dart';
 
 class RemindersScreen extends StatefulWidget {
   final ApiClient api;
-  const RemindersScreen({super.key, required this.api});
+
+  /// Lets the shell refresh its badge.
+  final VoidCallback? onChanged;
+  const RemindersScreen({super.key, required this.api, this.onChanged});
 
   @override
   State<RemindersScreen> createState() => _RemindersScreenState();
@@ -173,6 +176,7 @@ class _RemindersScreenState extends State<RemindersScreen> {
       await widget.api.completeReminder(r.id);
       if (!mounted) return;
       _reload();
+      widget.onChanged?.call();
     } catch (e) {
       if (mounted) {
         showSnack(context, 'Could not complete. ${friendlyError(e)}');
@@ -203,7 +207,13 @@ class _RemindersScreenState extends State<RemindersScreen> {
     if (days == null || !mounted) return;
     try {
       await widget.api.snoozeReminder(r.id, days: days);
+      if (!mounted) return;
+      showSnack(
+        context,
+        'Snoozed. It returns on ${formatDate(DateTime.now().add(Duration(days: days)))}.',
+      );
       _reload();
+      widget.onChanged?.call();
     } catch (e) {
       if (mounted) showSnack(context, 'Could not snooze. ${friendlyError(e)}');
     }
@@ -217,6 +227,7 @@ class _RemindersScreenState extends State<RemindersScreen> {
     String? dialogError;
     final ok = await showDialog<bool>(
       context: context,
+      barrierDismissible: false,
       builder: (_) => StatefulBuilder(
         builder: (context, setLocal) => AlertDialog(
           title: const Text('New reminder'),
@@ -311,6 +322,9 @@ class _RemindersScreenState extends State<RemindersScreen> {
         ),
       ),
     );
-    if (ok == true && mounted) _reload();
+    if (ok == true && mounted) {
+      _reload();
+      widget.onChanged?.call();
+    }
   }
 }

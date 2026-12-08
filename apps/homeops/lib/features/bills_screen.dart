@@ -202,6 +202,7 @@ class _BillsScreenState extends State<BillsScreen> {
   Future<void> _addBillDialog() async {
     final ok = await showDialog<bool>(
       context: context,
+      barrierDismissible: false,
       builder: (_) =>
           _BillFormDialog(onSubmit: (form) => widget.api.createBill(form)),
     );
@@ -510,6 +511,16 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
                         fontWeight: FontWeight.w700,
                       ),
                     ),
+                    if (next != null && next.isPartial) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        'Part paid: ${formatMoney(next.paidCents, bill.currency)} so far',
+                        style: TextStyle(
+                          color: colors.warning,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
                     if (next != null) ...[
                       const SizedBox(height: 4),
                       Text(
@@ -716,7 +727,13 @@ class _MarkPaidSheetState extends State<_MarkPaidSheet> {
   @override
   void initState() {
     super.initState();
-    final cents = widget.occurrence.expectedCents ?? widget.bill.expectedCents;
+    // After a part payment only the remainder is owed.
+    final expected =
+        widget.occurrence.expectedCents ?? widget.bill.expectedCents;
+    final paid = widget.occurrence.paidCents ?? 0;
+    final cents = expected == null
+        ? null
+        : (expected > paid ? expected - paid : 0);
     _amount = TextEditingController(
       text: cents == null ? '' : (cents / 100).toStringAsFixed(2),
     );
@@ -734,7 +751,7 @@ class _MarkPaidSheetState extends State<_MarkPaidSheet> {
   Widget build(BuildContext context) {
     return ModalBody(
       title: 'Mark ${widget.bill.name} as paid',
-      subtitle: 'Records the payment and creates the next due date.',
+      subtitle: 'Paying less than the expected amount leaves the rest due.',
       children: [
         TextField(
           controller: _amount,

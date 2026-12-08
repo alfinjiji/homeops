@@ -250,6 +250,7 @@ class _NotesScreenState extends State<NotesScreen> {
 
     final ok = await showDialog<bool>(
       context: context,
+      barrierDismissible: false,
       builder: (_) => StatefulBuilder(
         builder: (context, setLocal) => AlertDialog(
           title: Text(existing == null ? 'New note' : 'Edit note'),

@@ -225,11 +225,7 @@ class _ShoppingScreenState extends State<ShoppingScreen> {
       await widget.api.createListFromLowStock();
       _reload();
     } on ApiException catch (e) {
-      _snack(
-        e.status == 409
-            ? 'An open list was already generated today.'
-            : e.message,
-      );
+      _snack(e.message);
     } catch (e) {
       _snack('Could not build the list. ${friendlyError(e)}');
     }
@@ -243,6 +239,7 @@ class _ShoppingScreenState extends State<ShoppingScreen> {
     String? dialogError;
     final ok = await showDialog<bool>(
       context: context,
+      barrierDismissible: false,
       builder: (_) => StatefulBuilder(
         builder: (context, setLocal) => AlertDialog(
           title: const Text('Add to list'),

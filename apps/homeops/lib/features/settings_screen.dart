@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
@@ -50,6 +51,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       return (h, members);
     }();
   }
+
+  /// Linux cannot schedule notifications for later.
+  static bool get _schedulesNotifications =>
+      defaultTargetPlatform != TargetPlatform.linux;
 
   bool get _isAdmin => widget.api.userRole == 'admin';
 
@@ -174,8 +179,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ListTile(
               leading: const IconBadge(Icons.notifications_outlined),
               title: const Text('On this device'),
-              subtitle: const Text('Bills, expiries and reminders.'),
-              trailing: StatusPill(label: 'On', color: context.colors.success),
+              subtitle: Text(
+                _schedulesNotifications ? 'Bills, expiries and reminders.' : 'Not available on this platform. Use Telegram or the Reminders page.',
+              ),
+              trailing: StatusPill(
+                label: _schedulesNotifications ? 'On' : 'Off',
+                color: _schedulesNotifications
+                    ? context.colors.success
+                    : context.colors.muted,
+              ),
             ),
             ListTile(
               leading: const IconBadge(Icons.send_outlined),
@@ -300,6 +312,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     String? error;
     final res = await showDialog<Map<String, dynamic>>(
       context: context,
+      barrierDismissible: false,
       builder: (_) => StatefulBuilder(
         builder: (context, setLocal) {
           Future<void> submit() async {

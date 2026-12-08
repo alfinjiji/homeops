@@ -395,6 +395,7 @@ class _GroceryScreenState extends State<GroceryScreen> {
     if (!mounted) return;
     final ok = await showDialog<bool>(
       context: context,
+      barrierDismissible: false,
       builder: (_) => _GroceryFormDialog(
         initialName: initialName,
         onSubmit: (form) => widget.api.createGrocery(form),

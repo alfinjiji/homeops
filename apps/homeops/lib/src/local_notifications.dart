@@ -6,19 +6,22 @@ import 'package:timezone/timezone.dart' as tz;
 /// Telegram remain the source of truth; these fire even when the server is
 /// unreachable — as long as they were scheduled while data was synced.
 class LocalNotifications {
-  final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
+  final FlutterLocalNotificationsPlugin _plugin =
+      FlutterLocalNotificationsPlugin();
   bool _initialized = false;
 
   Future<void> initialize() async {
     if (_initialized) return;
     tzdata.initializeTimeZones();
-    const android = AndroidInitializationSettings('app_icon');
+    const android = AndroidInitializationSettings('@mipmap/ic_launcher');
     const darwin = DarwinInitializationSettings(
       requestAlertPermission: true,
       requestBadgePermission: true,
       requestSoundPermission: true,
     );
-    final linux = LinuxInitializationSettings(defaultActionName: 'Open HomeOps');
+    final linux = LinuxInitializationSettings(
+      defaultActionName: 'Open HomeOps',
+    );
     final windows = WindowsInitializationSettings(
       appName: 'HomeOps',
       appUserModelId: 'app.homeops.HomeOps',
@@ -33,6 +36,11 @@ class LocalNotifications {
         windows: windows,
       ),
     );
+    await _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >()
+        ?.requestNotificationsPermission();
     _initialized = true;
   }
 
@@ -40,14 +48,18 @@ class LocalNotifications {
   /// of the reminder id, so re-syncing replaces rather than duplicates —
   /// but IDs must fit int32 and differ per reminder.
   Future<void> scheduleReminders(
-      List<({String id, String title, String? body, DateTime when})> items) async {
+    List<({String id, String title, String? body, DateTime when})> items,
+  ) async {
     await initialize();
+    // Completed or snoozed reminders must not still fire.
+    try {
+      await _plugin.cancelAllPendingNotifications();
+    } catch (_) {}
     final now = tz.TZDateTime.now(tz.local);
     for (final r in items) {
       if (!r.when.isAfter(DateTime.now())) continue;
       final id = r.id.hashCode & 0x7fffffff;
-      final when =
-          tz.TZDateTime.from(r.when.toLocal(), tz.local);
+      final when = tz.TZDateTime.from(r.when.toLocal(), tz.local);
       if (!when.isAfter(now)) continue;
       try {
         await _plugin.zonedSchedule(

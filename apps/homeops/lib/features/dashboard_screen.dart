@@ -92,8 +92,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final greeting = now.hour < 12
         ? 'morning'
         : now.hour < 17
-            ? 'afternoon'
-            : 'evening';
+        ? 'afternoon'
+        : 'evening';
     final overdue = d.upcomingBills.where((o) => o.isOverdue).toList();
     final upcoming = d.upcomingBills.where((o) => !o.isOverdue).toList();
     final expired = d.count('expired_items');
@@ -140,14 +140,34 @@ class _DashboardScreenState extends State<DashboardScreen> {
     ];
 
     final stats = [
-      _kpi('Overdue', d.count('overdue_bills'), Icons.error_outline,
-          colors.danger, AppScreen.bills),
-      _kpi('Due this week', d.count('due_this_week'), Icons.event_outlined,
-          colors.info, AppScreen.bills),
-      _kpi('Expiring soon', expiring + expired, Icons.schedule_outlined,
-          colors.warning, AppScreen.grocery),
-      _kpi('Low stock', low, Icons.inventory_2_outlined, colors.warning,
-          AppScreen.grocery),
+      _kpi(
+        'Overdue',
+        d.count('overdue_bills'),
+        Icons.error_outline,
+        colors.danger,
+        AppScreen.bills,
+      ),
+      _kpi(
+        'Due this week',
+        d.count('due_this_week'),
+        Icons.event_outlined,
+        colors.info,
+        AppScreen.bills,
+      ),
+      _kpi(
+        'Expiring soon',
+        expiring + expired,
+        Icons.schedule_outlined,
+        colors.warning,
+        AppScreen.grocery,
+      ),
+      _kpi(
+        'Low stock',
+        low,
+        Icons.inventory_2_outlined,
+        colors.warning,
+        AppScreen.grocery,
+      ),
     ];
 
     return PageList(
@@ -175,8 +195,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
           children: attention.isEmpty
               ? [
                   ListTile(
-                    leading: IconBadge(Icons.check_circle_outline,
-                        color: colors.success),
+                    leading: IconBadge(
+                      Icons.check_circle_outline,
+                      color: colors.success,
+                    ),
                     title: const Text('All clear'),
                     subtitle: const Text('Nothing is overdue or running low.'),
                   ),
@@ -235,8 +257,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   title: const Text('Notes'),
                   subtitle: pinned == null
                       ? null
-                      : Text('Pinned: ${pinned.title}',
-                          maxLines: 1, overflow: TextOverflow.ellipsis),
+                      : Text(
+                          'Pinned: ${pinned.title}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => widget.onGo(AppScreen.notes),
                 ),
@@ -263,11 +288,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
       subtitle: Text(subtitle),
       trailing: amount == null
           ? const Icon(Icons.chevron_right)
-          : Text(amount,
+          : Text(
+              amount,
               style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: amountColor)),
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: amountColor,
+              ),
+            ),
       onTap: onTap,
     );
   }
@@ -275,7 +303,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// Stat tile. The number only takes the status colour when non-zero, so
   /// "0 overdue" does not read as an alarm.
   Widget _kpi(
-      String label, int n, IconData icon, Color color, AppScreen target) {
+    String label,
+    int n,
+    IconData icon,
+    Color color,
+    AppScreen target,
+  ) {
     return Card(
       child: InkWell(
         onTap: () => widget.onGo(target),
@@ -286,17 +319,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
             children: [
               IconBadge(icon, color: n > 0 ? color : null),
               const SizedBox(height: 12),
-              Text('$n',
-                  style: TextStyle(
-                      fontSize: 26,
-                      height: 1.1,
-                      fontWeight: FontWeight.w700,
-                      color: n > 0 ? color : null)),
+              Text(
+                '$n',
+                style: TextStyle(
+                  fontSize: 26,
+                  height: 1.1,
+                  fontWeight: FontWeight.w700,
+                  color: n > 0 ? color : null,
+                ),
+              ),
               const SizedBox(height: 2),
-              Text(label,
-                  style: context.caption,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis),
+              Text(
+                label,
+                style: context.caption,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
             ],
           ),
         ),

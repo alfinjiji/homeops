@@ -38,6 +38,7 @@ class _HomeOpsRootState extends State<HomeOpsRoot> {
   late final LocalNotifications _notifications = LocalNotifications();
   ApiClient? _api;
   late Future<bool> _session;
+  final _navigator = GlobalKey<NavigatorState>();
 
   @override
   void initState() {
@@ -50,21 +51,37 @@ class _HomeOpsRootState extends State<HomeOpsRoot> {
     try {
       final saved = await _cache.read('settings');
       final data = saved?.data;
-      if (data is Map && data['api_base_url'] is String && data['api_base_url'].isNotEmpty) {
+      if (data is Map &&
+          data['api_base_url'] is String &&
+          data['api_base_url'].isNotEmpty) {
         baseUrl = data['api_base_url'] as String;
       }
     } catch (_) {}
-    _api = ApiClient(baseUrl: baseUrl, cache: _cache);
+    _api = _watch(ApiClient(baseUrl: baseUrl, cache: _cache));
     return _api!.restoreSession();
+  }
+
+  ApiClient _watch(ApiClient client) {
+    client.sessionExpired.addListener(() {
+      if (!client.sessionExpired.value || !mounted) return;
+      // Close any dialog before swapping to the login screen.
+      _navigator.currentState?.popUntil((route) => route.isFirst);
+      setState(() {
+        _session = Future.value(false);
+      });
+    });
+    return client;
   }
 
   Future<void> _onBaseUrlChanged(String url) async {
     await _cache.save('settings', {'api_base_url': url});
-    final client = ApiClient(baseUrl: url, cache: _cache);
+    final client = _watch(ApiClient(baseUrl: url, cache: _cache));
     // Tokens belong to the previous server; drop them so the login screen
-    // (not an error shell) is what the user lands on.
+    // (not an error shell) is what the user lands on. Cached data is cleared
+    // at the next login if the server or account differs.
     await client.tokens.clear();
     if (!mounted) return;
+    _navigator.currentState?.popUntil((route) => route.isFirst);
     setState(() {
       _api = client;
       _session = _api!.restoreSession();
@@ -75,6 +92,7 @@ class _HomeOpsRootState extends State<HomeOpsRoot> {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'HomeOps',
+      navigatorKey: _navigator,
       theme: buildHomeOpsTheme(Brightness.light),
       darkTheme: buildHomeOpsTheme(Brightness.dark),
       themeMode: ThemeMode.system,
@@ -91,14 +109,18 @@ class _HomeOpsRootState extends State<HomeOpsRoot> {
           if (snap.data != true) {
             return LoginScreen(
               api: api,
-              onLoggedIn: () => setState(() => _session = Future.value(true)),
+              onLoggedIn: () => setState(() {
+                _session = Future.value(true);
+              }),
               onBaseUrlChanged: _onBaseUrlChanged,
             );
           }
           return AppShell(
             api: api,
             notifications: _notifications,
-            onLogout: () => setState(() => _session = _api!.restoreSession()),
+            onLogout: () => setState(() {
+              _session = _api!.restoreSession();
+            }),
             onBaseUrlChanged: _onBaseUrlChanged,
           );
         },
@@ -146,6 +168,8 @@ class _AppShellState extends State<AppShell> {
   @override
   void initState() {
     super.initState();
+    // Send changes queued while offline as soon as the app opens.
+    widget.api.flushQueue().catchError((_) => 0);
     _loadBadge();
     _checkForUpdates();
     _loadProfile();
@@ -175,7 +199,10 @@ class _AppShellState extends State<AppShell> {
   String get _avatarInitials {
     final source = (_profileName ?? _profileEmail ?? '?').trim();
     if (source.isEmpty) return '?';
-    final parts = source.split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    final parts = source
+        .split(RegExp(r'\s+'))
+        .where((p) => p.isNotEmpty)
+        .toList();
     if (parts.isEmpty) return '?';
     if (parts.length == 1) return parts.first[0].toUpperCase();
     return (parts.first[0] + parts.last[0]).toUpperCase();
@@ -188,7 +215,8 @@ class _AppShellState extends State<AppShell> {
 
   Future<void> _checkForUpdates() async {
     try {
-      final current = widget.appVersionOverride ??
+      final current =
+          widget.appVersionOverride ??
           (await PackageInfo.fromPlatform()).version;
       final info = widget.updateCheck != null
           ? await widget.updateCheck!(current)
@@ -247,7 +275,7 @@ class _AppShellState extends State<AppShell> {
       case AppScreen.shopping:
         return ShoppingScreen(api: widget.api);
       case AppScreen.reminders:
-        return RemindersScreen(api: widget.api);
+        return RemindersScreen(api: widget.api, onChanged: _loadBadge);
       case AppScreen.server:
         return ServerScreen(api: widget.api);
       case AppScreen.notes:
@@ -286,14 +314,13 @@ class _AppShellState extends State<AppShell> {
 
   /// Where "back" leads from a screen that is not a top-level tab.
   AppScreen? get _parent => switch (_screen) {
-        AppScreen.billDetail => AppScreen.bills,
-        AppScreen.server ||
-        AppScreen.notes ||
-        AppScreen.settings ||
-        AppScreen.profile =>
-          AppScreen.dashboard,
-        _ => null,
-      };
+    AppScreen.billDetail => AppScreen.bills,
+    AppScreen.server ||
+    AppScreen.notes ||
+    AppScreen.settings ||
+    AppScreen.profile => AppScreen.dashboard,
+    _ => null,
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -308,12 +335,17 @@ class _AppShellState extends State<AppShell> {
               ? Container(
                   width: double.infinity,
                   color: context.colors.warning.withValues(alpha: 0.12),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
                   child: Row(
                     children: [
-                      Icon(Icons.wifi_off,
-                          size: 16, color: context.colors.warning),
+                      Icon(
+                        Icons.wifi_off,
+                        size: 16,
+                        color: context.colors.warning,
+                      ),
                       const SizedBox(width: 8),
                       const Expanded(
                         child: Text(
@@ -338,16 +370,15 @@ class _AppShellState extends State<AppShell> {
 
     final Widget shell;
     if (!isDesktop) {
-      final tab =
-          _screen == AppScreen.billDetail ? AppScreen.bills : _screen;
+      final tab = _screen == AppScreen.billDetail ? AppScreen.bills : _screen;
       final tabIndex = _phoneScreens.indexOf(tab);
       shell = Scaffold(
         appBar: AppBar(
-          leading: tabIndex < 0
+          leading: _parent != null
               ? IconButton(
                   icon: const Icon(Icons.arrow_back),
                   tooltip: 'Back',
-                  onPressed: () => _go(AppScreen.dashboard),
+                  onPressed: () => _go(_parent!),
                 )
               : null,
           title: const Text('HomeOps'),
@@ -357,7 +388,9 @@ class _AppShellState extends State<AppShell> {
             if (_updateInfo != null && _updateDismissed)
               IconButton(
                 icon: const Badge(
-                    smallSize: 9, child: Icon(Icons.system_update_outlined)),
+                  smallSize: 9,
+                  child: Icon(Icons.system_update_outlined),
+                ),
                 tooltip: 'Update available',
                 onPressed: () => showUpdateFlow(context, _updateInfo!),
               ),
@@ -398,8 +431,8 @@ class _AppShellState extends State<AppShell> {
             ? null
             : DecoratedBox(
                 decoration: BoxDecoration(
-                    border: Border(
-                        top: BorderSide(color: scheme.outlineVariant))),
+                  border: Border(top: BorderSide(color: scheme.outlineVariant)),
+                ),
                 child: NavigationBar(
                   selectedIndex: tabIndex,
                   onDestinationSelected: (i) => _go(_phoneScreens[i]),
@@ -455,13 +488,14 @@ class _Avatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => CircleAvatar(
-        radius: radius,
-        backgroundColor: kLink,
-        foregroundColor: Colors.white,
-        child: Text(initials,
-            style:
-                TextStyle(fontSize: radius * 0.7, fontWeight: FontWeight.w700)),
-      );
+    radius: radius,
+    backgroundColor: kLink,
+    foregroundColor: Colors.white,
+    child: Text(
+      initials,
+      style: TextStyle(fontSize: radius * 0.7, fontWeight: FontWeight.w700),
+    ),
+  );
 }
 
 /// Desktop sidebar: brand, grouped destinations, an update-available entry
@@ -530,13 +564,15 @@ class _DesktopSidebar extends StatelessWidget {
               if (extended) ...[
                 const SizedBox(width: 12),
                 Expanded(
-                  child: Text(s.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          color: color,
-                          fontWeight:
-                              active ? FontWeight.w600 : FontWeight.w500)),
+                  child: Text(
+                    s.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: color,
+                      fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                    ),
+                  ),
                 ),
               ],
             ],
@@ -579,9 +615,13 @@ class _DesktopSidebar extends StatelessWidget {
                   const Icon(Icons.home_work_outlined, size: 26, color: kLink),
                   if (extended) ...[
                     const SizedBox(width: 10),
-                    const Text('HomeOps',
-                        style: TextStyle(
-                            fontSize: 18, fontWeight: FontWeight.w700)),
+                    const Text(
+                      'HomeOps',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ],
                 ],
               ),
@@ -593,8 +633,7 @@ class _DesktopSidebar extends StatelessWidget {
                 children: [
                   for (final s in _household) _item(context, s),
                   const Padding(
-                    padding:
-                        EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    padding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                     child: Divider(),
                   ),
                   for (final s in _system) _item(context, s),
@@ -603,8 +642,10 @@ class _DesktopSidebar extends StatelessWidget {
             ),
             if (updateInfo != null && onUpdate != null)
               Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
                 child: Material(
                   color: scheme.primaryContainer,
                   borderRadius: BorderRadius.circular(kControlRadius),
@@ -616,31 +657,39 @@ class _DesktopSidebar extends StatelessWidget {
                       child: extended
                           ? Row(
                               children: [
-                                Icon(Icons.system_update_outlined,
-                                    color: scheme.onPrimaryContainer),
+                                Icon(
+                                  Icons.system_update_outlined,
+                                  color: scheme.onPrimaryContainer,
+                                ),
                                 const SizedBox(width: 12),
                                 Expanded(
                                   child: Column(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
-                                      Text('Update available',
-                                          style: TextStyle(
-                                              fontWeight: FontWeight.w600,
-                                              color:
-                                                  scheme.onPrimaryContainer)),
-                                      Text(updateInfo!.tag,
-                                          style: TextStyle(
-                                              fontSize: 12,
-                                              color:
-                                                  scheme.onPrimaryContainer)),
+                                      Text(
+                                        'Update available',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                          color: scheme.onPrimaryContainer,
+                                        ),
+                                      ),
+                                      Text(
+                                        updateInfo!.tag,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: scheme.onPrimaryContainer,
+                                        ),
+                                      ),
                                     ],
                                   ),
                                 ),
                               ],
                             )
-                          : Icon(Icons.system_update_outlined,
-                              color: scheme.onPrimaryContainer),
+                          : Icon(
+                              Icons.system_update_outlined,
+                              color: scheme.onPrimaryContainer,
+                            ),
                     ),
                   ),
                 ),
@@ -662,27 +711,35 @@ class _DesktopSidebar extends StatelessWidget {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(profileName ?? profileEmail ?? 'Profile',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w600)),
-                                Text(role,
-                                    style: TextStyle(
-                                        fontSize: 12,
-                                        color: context.colors.muted)),
+                                Text(
+                                  profileName ?? profileEmail ?? 'Profile',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                Text(
+                                  role,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: context.colors.muted,
+                                  ),
+                                ),
                               ],
                             ),
                           ),
-                          Icon(Icons.chevron_right,
-                              size: 18, color: context.colors.muted),
+                          Icon(
+                            Icons.chevron_right,
+                            size: 18,
+                            color: context.colors.muted,
+                          ),
                         ],
                       )
                     : Tooltip(
                         message: 'Profile',
                         child: Center(
-                          child:
-                              _Avatar(initials: profileInitials, radius: 18),
+                          child: _Avatar(initials: profileInitials, radius: 18),
                         ),
                       ),
               ),

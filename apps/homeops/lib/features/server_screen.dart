@@ -288,7 +288,7 @@ class _ServerScreenState extends State<ServerScreen> {
     if (!ok || !mounted) return;
     setState(() => _busyService = s.serviceName);
     try {
-      await widget.api.serverAction(s.serviceName, action);
+      await widget.api.serverAction(s.id, action);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('${s.serviceName}: $action requested')),
