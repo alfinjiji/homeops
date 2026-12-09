@@ -60,7 +60,6 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          cache: true
       - name: Analyze + test
         working-directory: apps/homeops
         run: |
@@ -76,7 +75,6 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          cache: true
       - name: Linux build dependencies
         run: |
           sudo apt-get update
@@ -104,9 +102,18 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          cache: true
       - uses: android-actions/setup-android@v4
-      - uses: actions/cache@v4
+      # Restore only: caches are saved by the CI run on main, so no other
+      # run spends its time budget uploading them.
+      - uses: actions/cache/restore@v4
+        id: ndk
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk/28.*
+            /usr/local/lib/android/sdk/cmake/3.22.1
+          key: android-ndk28-cmake3.22.1-${{ runner.os }}
+      - uses: actions/cache/restore@v4
+        id: gradle
         with:
           path: |
             ~/.gradle/caches
@@ -124,3 +131,17 @@ jobs:
           name: homeops-android
           path: apps/homeops/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
+      - uses: actions/cache/save@v4
+        if: github.ref == 'refs/heads/main' && steps.ndk.outputs.cache-hit != 'true'
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk/28.*
+            /usr/local/lib/android/sdk/cmake/3.22.1
+          key: ${{ steps.ndk.outputs.cache-primary-key }}
+      - uses: actions/cache/save@v4
+        if: github.ref == 'refs/heads/main' && steps.gradle.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle.outputs.cache-primary-key }}

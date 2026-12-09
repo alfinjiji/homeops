@@ -51,7 +51,6 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          cache: true
       - name: Linux build dependencies
         run: |
           sudo apt-get update
@@ -85,9 +84,18 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          cache: true
       - uses: android-actions/setup-android@v4
-      - uses: actions/cache@v4
+      # Restore only: caches are saved by the CI run on main, so no other
+      # run spends its time budget uploading them.
+      - uses: actions/cache/restore@v4
+        id: ndk
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk/28.*
+            /usr/local/lib/android/sdk/cmake/3.22.1
+          key: android-ndk28-cmake3.22.1-${{ runner.os }}
+      - uses: actions/cache/restore@v4
+        id: gradle
         with:
           path: |
             ~/.gradle/caches
