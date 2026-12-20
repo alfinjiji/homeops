@@ -7,6 +7,8 @@ import '../lib/src/app.dart';
 import '../lib/src/auth_service.dart';
 import '../lib/src/config.dart';
 import '../lib/src/db.dart';
+import '../lib/src/host_health.dart';
+import '../lib/src/usage.dart';
 import '../lib/src/docker_client.dart';
 import '../lib/src/mailer.dart';
 import '../lib/src/postgres_db.dart';
@@ -77,7 +79,22 @@ Future<void> main(List<String> args) async {
     Timer.periodic(const Duration(seconds: 30), (_) => unawaited(poll()));
   }
 
+  // Phases 5-6 housekeeping: plug energy readings (60 s), sample roll-up and
+  // abandoned-upload cleanup (hourly). Failures are logged, never fatal.
+  Future<void> guarded(String what, Future<Object?> Function() job) async {
+    try {
+      await job();
+    } catch (e, st) {
+      stderr.writeln('$what failed: $e\n$st');
+    }
+  }
+
+  Timer.periodic(const Duration(seconds: 60), (_) => unawaited(guarded('plug poll', () => pollPlugs(db))));
   final app = HomeOpsApp(config, db);
+  Timer.periodic(const Duration(hours: 1), (_) {
+    unawaited(guarded('sample rollup', () => rollupHostSamples(db)));
+    unawaited(guarded('upload cleanup', () => app.media.purgeExpiredUploads()));
+  });
   final server = await shelf_io.serve(app.call, config.bindAddress, config.port);
   stderr.writeln(
       'homeops-api ${apiVersion} listening on ${server.address.host}:${server.port}');

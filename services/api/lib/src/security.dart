@@ -59,6 +59,10 @@ bool verifyPassword(String password, String stored) {
   }
 }
 
+/// Timing-safe comparison of two strings (agent token checks).
+bool constantTimeEquals(String a, String b) =>
+    _constantTimeEquals(utf8.encode(a), utf8.encode(b));
+
 bool _constantTimeEquals(List<int> a, List<int> b) {
   if (a.length != b.length) return false;
   var diff = 0;

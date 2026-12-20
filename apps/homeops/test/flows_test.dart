@@ -334,6 +334,7 @@ void main() {
     tester,
   ) async {
     final api = await _open(tester, 'Server');
+    await _tap(tester, find.text('Services'));
     await _tap(tester, find.text('Stop'));
     final stop = find.widgetWithText(FilledButton, 'Stop');
     expect(tester.widget<FilledButton>(stop).onPressed, isNull);

@@ -49,6 +49,9 @@ dependencies:
   url_launcher: ^6.3.3
   crypto: ^3.0.8
   open_filex: ^5.0.0
+  connectivity_plus: ^7.0.0
+  battery_plus: ^7.0.0
+  qr_flutter: ^4.1.0
 
 dev_dependencies:
   flutter_test:

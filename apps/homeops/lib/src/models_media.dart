@@ -1,0 +1,356 @@
+/// Models for the media library, host health, usage metrics and devices.
+/// Plain data classes with defensive parsing (the server may add fields).
+library;
+
+double? _d(Object? v) => v is num ? v.toDouble() : double.tryParse('${v ?? ''}');
+int? _i(Object? v) => v is num ? v.toInt() : int.tryParse('${v ?? ''}');
+DateTime? _t(Object? v) => v == null ? null : DateTime.tryParse(v.toString());
+
+class MediaItem {
+  final String id;
+  final String ownerId;
+  final String? ownerName;
+  final String filename;
+  final String mime;
+  final String kind; // photo | video
+  final String? sha256;
+  final int sizeBytes;
+  final DateTime takenAt;
+  final String? folder;
+  final String visibility; // shared | private
+
+  const MediaItem({
+    required this.id,
+    required this.ownerId,
+    this.ownerName,
+    required this.filename,
+    required this.mime,
+    required this.kind,
+    this.sha256,
+    required this.sizeBytes,
+    required this.takenAt,
+    this.folder,
+    required this.visibility,
+  });
+
+  bool get isPrivate => visibility == 'private';
+  bool get isVideo => kind == 'video';
+
+  factory MediaItem.fromJson(Map<String, dynamic> j) => MediaItem(
+        id: j['id'].toString(),
+        ownerId: j['owner_id'].toString(),
+        ownerName: j['owner_name']?.toString(),
+        filename: j['filename']?.toString() ?? '',
+        mime: j['mime']?.toString() ?? '',
+        kind: j['kind']?.toString() ?? 'photo',
+        sha256: j['sha256']?.toString(),
+        sizeBytes: _i(j['size_bytes']) ?? 0,
+        takenAt: _t(j['taken_at']) ?? DateTime.fromMillisecondsSinceEpoch(0),
+        folder: j['folder']?.toString(),
+        visibility: j['visibility']?.toString() ?? 'shared',
+      );
+
+  MediaItem copyWith({String? visibility}) => MediaItem(
+        id: id,
+        ownerId: ownerId,
+        ownerName: ownerName,
+        filename: filename,
+        mime: mime,
+        kind: kind,
+        sha256: sha256,
+        sizeBytes: sizeBytes,
+        takenAt: takenAt,
+        folder: folder,
+        visibility: visibility ?? this.visibility,
+      );
+}
+
+class MediaPage {
+  final List<MediaItem> items;
+  final String? nextCursor;
+  const MediaPage(this.items, this.nextCursor);
+
+  factory MediaPage.fromJson(Map<String, dynamic> j) => MediaPage(
+        (j['items'] as List? ?? const [])
+            .map((e) => MediaItem.fromJson((e as Map).cast<String, dynamic>()))
+            .toList(),
+        j['next_cursor']?.toString(),
+      );
+}
+
+class MediaSummary {
+  final int count;
+  final int sizeBytes;
+  final List<({String folder, int count})> folders;
+  const MediaSummary(this.count, this.sizeBytes, this.folders);
+
+  factory MediaSummary.fromJson(Map<String, dynamic> j) => MediaSummary(
+        _i(j['count']) ?? 0,
+        _i(j['size_bytes']) ?? 0,
+        [
+          for (final f in (j['folders'] as List? ?? const []))
+            (folder: (f as Map)['folder'].toString(), count: _i(f['count']) ?? 0)
+        ],
+      );
+}
+
+/// Result of asking the server to start (or resume) an upload.
+class UploadTicket {
+  final String status; // created | resumable | exists
+  final String? uploadId;
+  final String? mediaId;
+  final int offset;
+  final int chunkSize;
+  const UploadTicket(this.status, this.uploadId, this.mediaId, this.offset, this.chunkSize);
+
+  bool get exists => status == 'exists';
+
+  factory UploadTicket.fromJson(Map<String, dynamic> j) => UploadTicket(
+        j['status'].toString(),
+        j['upload_id']?.toString(),
+        j['id']?.toString(),
+        _i(j['offset']) ?? 0,
+        _i(j['chunk_size']) ?? 4 * 1024 * 1024,
+      );
+}
+
+class BatteryInfo {
+  final int? capacityPct;
+  final String status;
+  final int? cycles;
+  final double? energyFullWh;
+  final double? energyDesignWh;
+  final double? powerW;
+  final double? healthPct;
+  const BatteryInfo({
+    this.capacityPct,
+    this.status = '',
+    this.cycles,
+    this.energyFullWh,
+    this.energyDesignWh,
+    this.powerW,
+    this.healthPct,
+  });
+
+  factory BatteryInfo.fromJson(Map<String, dynamic> j) => BatteryInfo(
+        capacityPct: _i(j['capacity_pct']),
+        status: j['status']?.toString() ?? '',
+        cycles: _i(j['cycles']),
+        energyFullWh: _d(j['energy_full_wh']),
+        energyDesignWh: _d(j['energy_design_wh']),
+        powerW: _d(j['power_w']),
+        healthPct: _d(j['health_pct']),
+      );
+}
+
+class DiskInfo {
+  final String mount;
+  final int usedBytes;
+  final int totalBytes;
+  const DiskInfo(this.mount, this.usedBytes, this.totalBytes);
+  double get fraction => totalBytes == 0 ? 0 : usedBytes / totalBytes;
+}
+
+class HealthSample {
+  final DateTime ts;
+  final bool stale;
+  final double? cpuPct;
+  final int? memUsedBytes;
+  final int? memTotalBytes;
+  final double? memPct;
+  final double? load1, load5, load15;
+  final double? tempC;
+  final BatteryInfo? battery;
+  final List<DiskInfo> disks;
+
+  const HealthSample({
+    required this.ts,
+    required this.stale,
+    this.cpuPct,
+    this.memUsedBytes,
+    this.memTotalBytes,
+    this.memPct,
+    this.load1,
+    this.load5,
+    this.load15,
+    this.tempC,
+    this.battery,
+    this.disks = const [],
+  });
+
+  factory HealthSample.fromJson(Map<String, dynamic> j) => HealthSample(
+        ts: _t(j['ts']) ?? DateTime.now(),
+        stale: j['stale'] == true,
+        cpuPct: _d(j['cpu_pct']),
+        memUsedBytes: _i(j['mem_used_bytes']),
+        memTotalBytes: _i(j['mem_total_bytes']),
+        memPct: _d(j['mem_pct']),
+        load1: _d(j['load1']),
+        load5: _d(j['load5']),
+        load15: _d(j['load15']),
+        tempC: _d(j['temp_c']),
+        battery: j['battery'] is Map
+            ? BatteryInfo.fromJson((j['battery'] as Map).cast<String, dynamic>())
+            : null,
+        disks: [
+          for (final d in (j['disks'] as List? ?? const []))
+            DiskInfo((d as Map)['mount'].toString(), _i(d['used_bytes']) ?? 0, _i(d['total_bytes']) ?? 0)
+        ],
+      );
+}
+
+class HostHealth {
+  final String? hostName;
+  final HealthSample? latest;
+  final List<double> cpuSeries;
+  final List<double> loadSeries;
+  const HostHealth(this.hostName, this.latest, this.cpuSeries, this.loadSeries);
+
+  factory HostHealth.fromJson(Map<String, dynamic> j) {
+    final series = (j['series'] as List? ?? const []).cast<Map>();
+    return HostHealth(
+      (j['host'] as Map?)?['name']?.toString(),
+      j['latest'] is Map ? HealthSample.fromJson((j['latest'] as Map).cast<String, dynamic>()) : null,
+      [for (final s in series) if (_d(s['cpu_pct']) != null) _d(s['cpu_pct'])!],
+      [for (final s in series) if (_d(s['load1']) != null) _d(s['load1'])!],
+    );
+  }
+}
+
+class UsagePeriod {
+  final DateTime start;
+  final double value;
+  final bool current;
+  final bool estimated;
+  const UsagePeriod(this.start, this.value, this.current, this.estimated);
+}
+
+class UsageCurrent {
+  final double value;
+  final double projected;
+  final double? previous;
+  final double? deltaPct;
+  final double? average;
+  final bool overThreshold;
+  const UsageCurrent(this.value, this.projected, this.previous, this.deltaPct, this.average, this.overThreshold);
+
+  factory UsageCurrent.fromJson(Map<String, dynamic> j) => UsageCurrent(
+        _d(j['value']) ?? 0,
+        _d(j['projected']) ?? 0,
+        _d(j['previous']),
+        _d(j['delta_pct']),
+        _d(j['average']),
+        j['over_threshold'] == true,
+      );
+}
+
+class UsageMetric {
+  final String id;
+  final String key;
+  final String name;
+  final String unit;
+  final String source; // plug | net_counters | storage | bills | manual
+  final int cycleDay;
+  final int historyMonths;
+  final double? alertThreshold;
+  final bool isDefault;
+  final bool configured;
+  final String? plugKind;
+  final String? plugUrl;
+  final UsageCurrent? current;
+
+  const UsageMetric({
+    required this.id,
+    required this.key,
+    required this.name,
+    required this.unit,
+    required this.source,
+    required this.cycleDay,
+    required this.historyMonths,
+    this.alertThreshold,
+    this.isDefault = false,
+    this.configured = true,
+    this.plugKind,
+    this.plugUrl,
+    this.current,
+  });
+
+  /// Where the numbers come from, in words.
+  String get sourceLabel => switch (source) {
+        'plug' => 'Smart plug · real kWh',
+        'net_counters' => 'Server network counters',
+        'storage' => 'Media library growth',
+        'bills' => 'From your HomeOps bills',
+        _ => 'Manual readings',
+      };
+
+  factory UsageMetric.fromJson(Map<String, dynamic> j) => UsageMetric(
+        id: j['id'].toString(),
+        key: j['key'].toString(),
+        name: j['name'].toString(),
+        unit: j['unit'].toString(),
+        source: j['source'].toString(),
+        cycleDay: _i(j['cycle_day']) ?? 1,
+        historyMonths: _i(j['history_months']) ?? 6,
+        alertThreshold: _d(j['alert_threshold']),
+        isDefault: j['is_default'] == true,
+        configured: j['configured'] != false,
+        plugKind: j['plug_kind']?.toString(),
+        plugUrl: j['plug_url']?.toString(),
+        current: j['current'] is Map ? UsageCurrent.fromJson((j['current'] as Map).cast<String, dynamic>()) : null,
+      );
+}
+
+class UsageSeries {
+  final UsageMetric metric;
+  final List<UsagePeriod> periods;
+  final UsageCurrent current;
+  const UsageSeries(this.metric, this.periods, this.current);
+
+  factory UsageSeries.fromJson(Map<String, dynamic> j) => UsageSeries(
+        UsageMetric.fromJson((j['metric'] as Map).cast<String, dynamic>()),
+        [
+          for (final p in (j['periods'] as List? ?? const []))
+            UsagePeriod(
+              DateTime.parse((p as Map)['start'].toString()),
+              _d(p['value']) ?? 0,
+              p['current'] == true,
+              p['estimated'] == true,
+            )
+        ],
+        UsageCurrent.fromJson((j['current'] as Map).cast<String, dynamic>()),
+      );
+}
+
+class DeviceInfo {
+  final String id;
+  final String name;
+  final String platform;
+  final String? userName;
+  final DateTime? lastSeenAt;
+  const DeviceInfo(this.id, this.name, this.platform, this.userName, this.lastSeenAt);
+
+  factory DeviceInfo.fromJson(Map<String, dynamic> j) => DeviceInfo(
+        j['id'].toString(),
+        j['name'].toString(),
+        j['platform'].toString(),
+        j['user_name']?.toString(),
+        _t(j['last_seen_at']),
+      );
+}
+
+/// What an admin shows (as a QR code) so a new device can join.
+class PairingOffer {
+  final String code;
+  final DateTime expiresAt;
+  final bool tailnetEnabled;
+  final String qrPayload;
+  const PairingOffer(this.code, this.expiresAt, this.tailnetEnabled, this.qrPayload);
+
+  factory PairingOffer.fromJson(Map<String, dynamic> j) => PairingOffer(
+        j['pairing_code'].toString(),
+        _t(j['expires_at']) ?? DateTime.now(),
+        j['tailnet_enabled'] == true,
+        j['qr_payload'].toString(),
+      );
+}

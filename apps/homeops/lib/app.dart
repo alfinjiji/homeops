@@ -1,22 +1,35 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'features/bills_screen.dart';
 import 'features/dashboard_screen.dart';
+import 'features/gallery_screen.dart';
 import 'features/grocery_screen.dart';
 import 'features/login_screen.dart';
+import 'features/more_screen.dart';
 import 'features/notes_screen.dart';
 import 'features/profile_screen.dart';
 import 'features/reminders_screen.dart';
 import 'features/server_screen.dart';
 import 'features/settings_screen.dart';
 import 'features/shopping_screen.dart';
+import 'features/sync_screen.dart';
 import 'features/update_banner.dart';
 import 'src/api_client.dart';
 import 'src/cache_store.dart';
 import 'src/local_notifications.dart';
 import 'src/nav.dart';
+import 'src/sync/device_conditions.dart';
+import 'src/sync/local_media.dart';
+import 'src/sync/net_bridge.dart';
+import 'src/sync/sync_controller.dart';
+import 'src/sync/sync_models.dart';
 import 'src/theme.dart';
+import 'src/widgets.dart' show friendlyError;
 import 'src/update_check.dart';
 
 const _defaultBaseUrl = String.fromEnvironment(
@@ -37,6 +50,9 @@ class _HomeOpsRootState extends State<HomeOpsRoot> {
   final OfflineCache _cache = OfflineCache();
   late final LocalNotifications _notifications = LocalNotifications();
   ApiClient? _api;
+  SyncController? _sync;
+  RouteResolver? _resolver;
+  StreamSubscription<void>? _netSub;
   late Future<bool> _session;
   final _navigator = GlobalKey<NavigatorState>();
 
@@ -57,8 +73,84 @@ class _HomeOpsRootState extends State<HomeOpsRoot> {
         baseUrl = data['api_base_url'] as String;
       }
     } catch (_) {}
-    _api = _watch(ApiClient(baseUrl: baseUrl, cache: _cache));
-    return _api!.restoreSession();
+    final api = _api = _watch(ApiClient(baseUrl: baseUrl, cache: _cache));
+    await _setUpRoute(api);
+    return api.restoreSession();
+  }
+
+  /// Wires the home/tunnel route chooser (and the sync controller on top of
+  /// it) to [api]. Away from home the tunnel is started on demand.
+  Future<void> _setUpRoute(ApiClient api, {PairingInfo? fresh}) async {
+    _netSub?.cancel();
+    _sync?.dispose();
+    final stored = PairingInfo.fromStored((await _cache.read('pairing'))?.data);
+    NetBridge bridge = const UnavailableNetBridge();
+    try {
+      final dir = await getApplicationSupportDirectory();
+      bridge = ProcessNetBridge.bundled('${dir.path}${Platform.pathSeparator}tailnet') ?? bridge;
+    } catch (_) {}
+    final resolver = RouteResolver(api: api, bridge: bridge, deviceName: _deviceName());
+    if (fresh != null) {
+      resolver.adoptPairing(fresh);
+    } else if (stored != null) {
+      resolver.pairing = stored;
+    }
+    _resolver = resolver;
+    final conditions = PluginDeviceConditions();
+    _sync = SyncController(
+      api: api,
+      source: const DirectoryMediaSource(),
+      conditions: conditions,
+      cache: _cache,
+      resolver: resolver,
+    );
+    if (stored != null || fresh != null) await resolver.resolve();
+    _netSub = conditions.changes.listen((_) => resolver.resolve());
+  }
+
+  String _deviceName() {
+    try {
+      return Platform.localHostname;
+    } catch (_) {
+      return 'HomeOps device';
+    }
+  }
+
+  /// Pairing from a QR code: point the app at the server in the code, join
+  /// (through the tunnel when not at home) and open a session. Returns an
+  /// error message or null.
+  Future<String?> _pair(PairingInfo info) async {
+    final url = info.lanUrl.isNotEmpty ? info.lanUrl : _api!.baseUrl;
+    final api = _watch(ApiClient(baseUrl: url, cache: _cache));
+    await _setUpRoute(api, fresh: info);
+    if (_resolver!.route.value == SyncRoute.none) {
+      return 'Could not reach the server. Join your home Wi-Fi, or check that away-from-home access is set up.';
+    }
+    try {
+      await api.pairDevice(
+        code: info.code,
+        deviceName: _deviceName(),
+        platform: Platform.operatingSystem,
+      );
+    } catch (e) {
+      return friendlyError(e);
+    }
+    await _cache.save('settings', {'api_base_url': url});
+    await _cache.save('pairing', info.toStored());
+    if (mounted) {
+      setState(() {
+        _api = api;
+        _session = Future.value(true);
+      });
+    }
+    return null;
+  }
+
+  @override
+  void dispose() {
+    _netSub?.cancel();
+    _sync?.dispose();
+    super.dispose();
   }
 
   ApiClient _watch(ApiClient client) {
@@ -76,6 +168,8 @@ class _HomeOpsRootState extends State<HomeOpsRoot> {
   Future<void> _onBaseUrlChanged(String url) async {
     await _cache.save('settings', {'api_base_url': url});
     final client = _watch(ApiClient(baseUrl: url, cache: _cache));
+    await _cache.save('pairing', null); // a different server: forget the tunnel
+    await _setUpRoute(client);
     // Tokens belong to the previous server; drop them so the login screen
     // (not an error shell) is what the user lands on. Cached data is cleared
     // at the next login if the server or account differs.
@@ -113,10 +207,12 @@ class _HomeOpsRootState extends State<HomeOpsRoot> {
                 _session = Future.value(true);
               }),
               onBaseUrlChanged: _onBaseUrlChanged,
+              onPair: _pair,
             );
           }
           return AppShell(
             api: api,
+            sync: _sync,
             notifications: _notifications,
             onLogout: () => setState(() {
               _session = _api!.restoreSession();
@@ -131,6 +227,7 @@ class _HomeOpsRootState extends State<HomeOpsRoot> {
 
 class AppShell extends StatefulWidget {
   final ApiClient api;
+  final SyncController? sync;
   final LocalNotifications notifications;
   final VoidCallback onLogout;
   final void Function(String newBaseUrl) onBaseUrlChanged;
@@ -143,6 +240,7 @@ class AppShell extends StatefulWidget {
   const AppShell({
     super.key,
     required this.api,
+    this.sync,
     required this.notifications,
     required this.onLogout,
     required this.onBaseUrlChanged,
@@ -156,6 +254,13 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   AppScreen _screen = AppScreen.dashboard;
+  late final SyncController _sync = widget.sync ??
+      SyncController(
+        api: widget.api,
+        source: const DirectoryMediaSource(),
+        conditions: PluginDeviceConditions(),
+        cache: widget.api.cache,
+      );
   String? _selectedBillId;
   int _reminderBadge = 0;
   String? _profileName;
@@ -170,6 +275,7 @@ class _AppShellState extends State<AppShell> {
     super.initState();
     // Send changes queued while offline as soon as the app opens.
     widget.api.flushQueue().catchError((_) => 0);
+    if (widget.sync != null) unawaited(_sync.start());
     _loadBadge();
     _checkForUpdates();
     _loadProfile();
@@ -278,6 +384,12 @@ class _AppShellState extends State<AppShell> {
         return RemindersScreen(api: widget.api, onChanged: _loadBadge);
       case AppScreen.server:
         return ServerScreen(api: widget.api);
+      case AppScreen.gallery:
+        return GalleryScreen(api: widget.api, sync: _sync, onOpenSync: () => _go(AppScreen.sync));
+      case AppScreen.sync:
+        return SyncScreen(api: widget.api, sync: _sync);
+      case AppScreen.more:
+        return MoreScreen(onGo: _go, reminderBadge: _reminderBadge);
       case AppScreen.notes:
         return NotesScreen(api: widget.api);
       case AppScreen.profile:
@@ -298,26 +410,30 @@ class _AppShellState extends State<AppShell> {
   }
 
   Widget _destIcon(AppScreen s) {
-    if (s == AppScreen.reminders && _reminderBadge > 0) {
+    if (s == AppScreen.more && _reminderBadge > 0) {
       return Badge(label: Text('$_reminderBadge'), child: Icon(s.icon));
     }
     return Icon(s.icon);
   }
 
+  /// The five phone tabs. Everything else lives under More.
   static const _phoneScreens = [
     AppScreen.dashboard,
     AppScreen.bills,
-    AppScreen.grocery,
-    AppScreen.shopping,
-    AppScreen.reminders,
+    AppScreen.gallery,
+    AppScreen.server,
+    AppScreen.more,
   ];
 
   /// Where "back" leads from a screen that is not a top-level tab.
   AppScreen? get _parent => switch (_screen) {
     AppScreen.billDetail => AppScreen.bills,
-    AppScreen.server ||
+    AppScreen.grocery ||
+    AppScreen.shopping ||
+    AppScreen.reminders ||
     AppScreen.notes ||
-    AppScreen.settings ||
+    AppScreen.sync ||
+    AppScreen.settings => AppScreen.more,
     AppScreen.profile => AppScreen.dashboard,
     _ => null,
   };
@@ -394,28 +510,6 @@ class _AppShellState extends State<AppShell> {
                 tooltip: 'Update available',
                 onPressed: () => showUpdateFlow(context, _updateInfo!),
               ),
-            PopupMenuButton<AppScreen>(
-              icon: const Icon(Icons.grid_view_outlined),
-              tooltip: 'More',
-              onSelected: _go,
-              itemBuilder: (_) => [
-                for (final s in const [
-                  AppScreen.server,
-                  AppScreen.notes,
-                  AppScreen.settings,
-                ])
-                  PopupMenuItem(
-                    value: s,
-                    child: Row(
-                      children: [
-                        Icon(s.icon, size: 20, color: scheme.onSurfaceVariant),
-                        const SizedBox(width: 12),
-                        Text(s.label),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
             IconButton(
               icon: _Avatar(initials: _avatarInitials, radius: 15),
               tooltip: 'Profile',
@@ -536,6 +630,7 @@ class _DesktopSidebar extends StatelessWidget {
     AppScreen.reminders,
     AppScreen.notes,
   ];
+  static const _media = [AppScreen.gallery, AppScreen.sync];
   static const _system = [AppScreen.server, AppScreen.settings];
 
   Widget _item(BuildContext context, AppScreen s) {
@@ -632,6 +727,11 @@ class _DesktopSidebar extends StatelessWidget {
                 padding: EdgeInsets.zero,
                 children: [
                   for (final s in _household) _item(context, s),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    child: Divider(),
+                  ),
+                  for (final s in _media) _item(context, s),
                   const Padding(
                     padding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                     child: Divider(),

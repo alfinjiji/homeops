@@ -280,3 +280,16 @@ Sizes: S ≤½ day, M ≈1 day, L = split first. Each phase starts only after th
 - Which plug model (needs energy metering) and its LAN address.
 - Whether to keep the Tailscale account hosted or move to Headscale later (design supports either; tsnet works with both).
 - iOS timing, after Phase 5 acceptance.
+
+## 14. Implementation status and deviations
+
+Delivered in one change: API (devices/pairing, media, usage, host health, agent), Flutter app (five-tab layout with More, Gallery, Sync, Server tabs Health/Usage/Services, Devices/pairing), `native/homeops-net` sidecar, compose profiles `anywhere` and `health`, runbook `docs/runbooks/anywhere-access.md`.
+
+Deviations from the plan above:
+- `media_items.sha256` is stored as lower-case hex `text` (CHECK-constrained), not `bytea` — simpler to log, compare and send over the API.
+- Phone navigation is `Home · Bills · Gallery · Server · More`; Grocery, Shopping, Reminders, Notes, Sync and Settings live under **More** on phones and in the sidebar on desktop. Existing screens are unchanged.
+- The Docker service list is the **Services** tab of the Server screen.
+
+Not done (tracked as follow-ups): Android tsnet library (spike 4.0), background sync while the app is closed, scoped-storage delete prompt, video thumbnails, certificate pinning, bundling `homeops-net` into release packages, iOS.
+
+Verified in CI-style runs here: API tests incl. visibility matrix and resumable uploads against Postgres, Flutter analyze/tests, Go tests, compose config. **Not verified** on real hardware: a real tailnet, a real Shelly/Tasmota plug, a real Android device.

@@ -1,0 +1,78 @@
+# Anywhere access, media backup and host health
+
+This covers the three features added in `docs/plans/anywhere-media-health.md`.
+Everything is optional and off until you set it up; a plain
+`docker compose up -d` behaves as before.
+
+## 1. Reaching the server away from home (private tunnel)
+
+The server joins your tailnet through a Tailscale sidecar; each paired app joins
+the same tailnet by itself with an embedded node (`native/homeops-net`), so the
+phone/PC does not need the Tailscale app. Only the HomeOps port is reachable.
+
+1. In the Tailscale admin console apply `infra/tailscale/acl.example.json`
+   (tags `tag:homeops-server` / `tag:homeops-client`; clients may reach the
+   server on port 443 only).
+2. Create an **auth key** for the server (tag `tag:homeops-server`) and an
+   **OAuth client** with the `auth_keys` write scope (used to mint single-use
+   keys for new devices).
+3. In `infra/.env` set `TS_AUTHKEY`, `TS_HOSTNAME`, `TS_OAUTH_CLIENT_ID`,
+   `TS_OAUTH_CLIENT_SECRET`, `TS_TAILNET`, `SERVER_TAILNET_HOST` (the MagicDNS
+   name) and `SERVER_LAN_URL` (the address used at home).
+4. `cd infra && docker compose --profile anywhere up -d`.
+5. In the app: **Settings → Devices → Add device** and scan the QR with the new
+   device (**Login → Pair with QR code**). The QR holds a single-use key and a
+   10-minute pairing code; neither is stored on the device afterwards.
+
+The app tries the home address first (≈1 s) and only starts the tunnel when it
+does not answer, so nothing changes while you are home.
+
+### Platform status
+| Platform | Away-from-home tunnel |
+|---|---|
+| Linux / Windows / macOS | Works when `homeops-net` sits next to the app executable (build: `cd native/homeops-net && go build`). Packaging it into the release bundles is a follow-up. |
+| Android | **Not built yet.** Needs `homeops-net` compiled as an Android library (gomobile) and a platform channel; until then Android works on the home network (and over any VPN the user already runs). |
+| iOS | Out of scope for now. |
+
+Not implemented yet: certificate pinning from `SERVER_CERT_FINGERPRINT`
+(the value is carried in the QR but not enforced), revoking a device from the
+tailnet automatically (revoking in the app signs it out; remove the node in the
+Tailscale console too).
+
+## 2. Media backup and the gallery
+
+* Photos and videos are stored under `MEDIA_HOST_DIR` (default: the `media`
+  Docker volume) at `/data/media`. Back this directory up like the database.
+* Uploads are resumable and verified with SHA-256; the same file is never stored
+  twice for one account.
+* The library is shared with the household. Each account can mark items (or all
+  new uploads) **private**: only the owner can list, view or download them, and
+  admins get no exception.
+* **Sync** screen: pick folders, automatic on the home network, optional sync
+  over the internet (mobile data and charging rules, daily cap). Folder access
+  uses a directory picker (desktop; Android needs a path the app may read).
+  "Free up space after backup" is **off by default**; the manual
+  **Clear backed-up media** re-checks every file against the server and its
+  hash before deleting.
+* Not implemented yet: background sync while the app is closed (Android
+  WorkManager), MediaStore/scoped-storage deletion prompts, video thumbnails.
+
+## 3. Host health and usage
+
+* Health agent: `docker compose --profile health up -d` starts `homeops-agent`,
+  which reads `/proc` and `/sys` (CPU, memory, load, temperature, battery
+  charge and health, disks) and posts to the API with `AGENT_TOKEN`
+  (`openssl rand -hex 32`). Raw samples are kept briefly and rolled up hourly.
+* Usage: **Server → Usage**. Defaults are Electricity (kWh), Internet (GB),
+  Storage (GB) and Bills. Electricity is real kWh from a **Shelly** or
+  **Tasmota** smart plug: add the plug's address under *Customize / Add
+  metric*. Admins can set the billing-cycle day, 6/12-month history, an alert
+  limit, and add manual metrics (water, gas…) with readings.
+
+## Troubleshooting
+* *Health shows "No health data"* — the agent is not running or `AGENT_TOKEN`
+  differs between the `api` and `agent` services.
+* *Pairing says the server is not reachable* — join home Wi-Fi, or check the
+  tailnet ACL and that `homeops-net` is bundled next to the app (desktop).
+* *Electricity empty* — open the plug URL in a browser from the server host;
+  the API polls it every minute.

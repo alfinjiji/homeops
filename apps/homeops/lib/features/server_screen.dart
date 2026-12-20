@@ -5,6 +5,8 @@ import '../src/format.dart';
 import '../src/models.dart';
 import '../src/theme.dart';
 import '../src/widgets.dart';
+import 'health_view.dart';
+import 'usage_view.dart';
 
 class _ServerData {
   final List<ServerHost> hosts;
@@ -12,15 +14,15 @@ class _ServerData {
   const _ServerData(this.hosts, this.services);
 }
 
-class ServerScreen extends StatefulWidget {
+class ServicesView extends StatefulWidget {
   final ApiClient api;
-  const ServerScreen({super.key, required this.api});
+  const ServicesView({super.key, required this.api});
 
   @override
-  State<ServerScreen> createState() => _ServerScreenState();
+  State<ServicesView> createState() => _ServicesViewState();
 }
 
-class _ServerScreenState extends State<ServerScreen> {
+class _ServicesViewState extends State<ServicesView> {
   late Future<_ServerData> _future;
   String? _busyService;
 
@@ -69,7 +71,7 @@ class _ServerScreenState extends State<ServerScreen> {
         return PageList(
           children: [
             PageHeader(
-              title: 'Home server',
+              title: 'Services',
               subtitle: _isAdmin
                   ? 'Docker services on your host. Actions are admin-only and audited.'
                   : 'Docker services on your host (read-only for members).',
@@ -304,5 +306,38 @@ class _ServerScreenState extends State<ServerScreen> {
         _reload();
       }
     }
+  }
+}
+
+/// Home server: live health, month-wise usage, and the Docker services.
+class ServerScreen extends StatelessWidget {
+  final ApiClient api;
+  const ServerScreen({super.key, required this.api});
+
+  @override
+  Widget build(BuildContext context) {
+    return DefaultTabController(
+      length: 3,
+      child: Column(
+        children: [
+          const TabBar(
+            tabs: [
+              Tab(text: 'Health'),
+              Tab(text: 'Usage'),
+              Tab(text: 'Services'),
+            ],
+          ),
+          Expanded(
+            child: TabBarView(
+              children: [
+                HealthView(api: api),
+                UsageView(api: api),
+                ServicesView(api: api),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }

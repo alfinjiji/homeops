@@ -23,6 +23,15 @@ class Config {
   final String? smtpPassword;
   final String smtpFrom;
   final String receiptsDir;
+  // Phases 4-6 (anywhere access, media, host health)
+  final String mediaDir;
+  final String? agentToken; // bearer token the host agent pushes samples with
+  final String? tailscaleClientId; // OAuth client used to mint pairing keys
+  final String? tailscaleClientSecret;
+  final String tailnet; // tailnet name or '-' for the OAuth client's own
+  final String serverTailnetHost; // e.g. homelab-01.tail1234.ts.net
+  final String serverLanUrl; // e.g. https://homelab.local
+  final String serverCertFingerprint; // sha256 of the server certificate
 
   const Config({
     required this.databaseUrl,
@@ -46,6 +55,14 @@ class Config {
     this.smtpPassword,
     this.smtpFrom = 'homeops@localhost',
     this.receiptsDir = '/data/receipts',
+    this.mediaDir = '/data/media',
+    this.agentToken,
+    this.tailscaleClientId,
+    this.tailscaleClientSecret,
+    this.tailnet = '-',
+    this.serverTailnetHost = '',
+    this.serverLanUrl = '',
+    this.serverCertFingerprint = '',
   });
 
   factory Config.fromEnv(Map<String, String> env) {
@@ -85,6 +102,14 @@ class Config {
       smtpPassword: set('SMTP_PASSWORD'),
       smtpFrom: set('SMTP_FROM') ?? 'homeops@localhost',
       receiptsDir: env['RECEIPTS_DIR'] ?? '/data/receipts',
+      mediaDir: env['MEDIA_DIR'] ?? '/data/media',
+      agentToken: set('AGENT_TOKEN'),
+      tailscaleClientId: set('TS_OAUTH_CLIENT_ID'),
+      tailscaleClientSecret: set('TS_OAUTH_CLIENT_SECRET'),
+      tailnet: set('TS_TAILNET') ?? '-',
+      serverTailnetHost: set('SERVER_TAILNET_HOST') ?? '',
+      serverLanUrl: set('SERVER_LAN_URL') ?? '',
+      serverCertFingerprint: set('SERVER_CERT_FINGERPRINT') ?? '',
     );
   }
 }

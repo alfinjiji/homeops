@@ -15,6 +15,7 @@ dependencies:
   homeops_shared:
     path: ../../packages/homeops_shared
   mailer: ^7.3.1
+  image: ^4.5.0
 
 dev_dependencies:
   test: ^1.24.0

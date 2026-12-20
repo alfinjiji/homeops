@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+
 import 'package:flutter/services.dart';
 
 import '../src/api_client.dart';
@@ -9,6 +10,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../src/theme.dart';
 import '../src/update_check.dart';
+import 'devices_section.dart';
 import 'update_banner.dart';
 import '../src/widgets.dart';
 
@@ -202,6 +204,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ],
         ),
+        DevicesSection(api: widget.api),
         const SectionLabel('Server connection'),
         Card(
           child: Padding(

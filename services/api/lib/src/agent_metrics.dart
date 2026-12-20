@@ -1,0 +1,155 @@
+/// Pure parsers for the host agent: they turn the text of /proc and /sys files
+/// into the sample the API stores. Kept free of file access so they can be
+/// unit-tested with fixtures.
+library;
+
+class CpuTimes {
+  final int idle;
+  final int total;
+  const CpuTimes(this.idle, this.total);
+}
+
+/// Aggregate "cpu " line of /proc/stat.
+CpuTimes? parseCpuStat(String stat) {
+  for (final line in stat.split('\n')) {
+    if (!line.startsWith('cpu ')) continue;
+    final f = line.split(RegExp(r'\s+')).skip(1).map(int.tryParse).toList();
+    if (f.length < 4 || f.any((v) => v == null)) return null;
+    final v = f.cast<int>();
+    final idle = v[3] + (v.length > 4 ? v[4] : 0); // idle + iowait
+    // guest time is already counted inside user/nice
+    final total = v.take(8).reduce((a, b) => a + b);
+    return CpuTimes(idle, total);
+  }
+  return null;
+}
+
+double? cpuPercent(CpuTimes? prev, CpuTimes? cur) {
+  if (prev == null || cur == null) return null;
+  final dt = cur.total - prev.total;
+  if (dt <= 0) return null;
+  final busy = dt - (cur.idle - prev.idle);
+  return double.parse((busy / dt * 100).clamp(0, 100).toStringAsFixed(1));
+}
+
+({int total, int used})? parseMeminfo(String text) {
+  int? kb(String key) {
+    final m = RegExp('^$key:\\s+(\\d+) kB', multiLine: true).firstMatch(text);
+    return m == null ? null : int.parse(m.group(1)!) * 1024;
+  }
+
+  final total = kb('MemTotal');
+  final avail = kb('MemAvailable') ?? kb('MemFree');
+  if (total == null || avail == null) return null;
+  return (total: total, used: total - avail);
+}
+
+({double l1, double l5, double l15})? parseLoadavg(String text) {
+  final p = text.trim().split(RegExp(r'\s+'));
+  if (p.length < 3) return null;
+  final v = p.take(3).map(double.tryParse).toList();
+  if (v.any((e) => e == null)) return null;
+  return (l1: v[0]!, l5: v[1]!, l15: v[2]!);
+}
+
+/// Total received/sent bytes over real interfaces (loopback and container
+/// bridges are excluded so the figure is what crosses your internet link).
+({int rx, int tx}) parseNetDev(String text) {
+  var rx = 0, tx = 0;
+  for (final line in text.split('\n').skip(2)) {
+    final i = line.indexOf(':');
+    if (i < 0) continue;
+    final name = line.substring(0, i).trim();
+    if (name == 'lo' || name.startsWith('docker') || name.startsWith('veth') ||
+        name.startsWith('br-') || name.startsWith('tailscale') || name.startsWith('virbr')) {
+      continue;
+    }
+    final f = line.substring(i + 1).trim().split(RegExp(r'\s+'));
+    if (f.length < 9) continue;
+    rx += int.tryParse(f[0]) ?? 0;
+    tx += int.tryParse(f[8]) ?? 0;
+  }
+  return (rx: rx, tx: tx);
+}
+
+/// Picks the CPU package temperature when the zones are labelled, otherwise
+/// the hottest zone. Input is (zone type, millidegrees C).
+double? pickTemperature(List<(String, int)> zones) {
+  if (zones.isEmpty) return null;
+  final valid = zones.where((z) => z.$2 > -50000 && z.$2 < 150000).toList();
+  if (valid.isEmpty) return null;
+  final pref = valid.where((z) {
+    final t = z.$1.toLowerCase();
+    return t.contains('pkg') || t.contains('cpu') || t.contains('x86') || t.contains('coretemp');
+  });
+  final pool = pref.isNotEmpty ? pref : valid;
+  final maxMilli = pool.map((z) => z.$2).reduce((a, b) => a > b ? a : b);
+  return double.parse((maxMilli / 1000).toStringAsFixed(1));
+}
+
+/// Battery from the files of /sys/class/power_supply/BAT*. Energy-based
+/// batteries report µWh; charge-based ones report µAh and need the voltage.
+Map<String, Object?>? parseBattery(Map<String, String> f) {
+  if (f.isEmpty) return null;
+  double? num_(String k) => double.tryParse((f[k] ?? '').trim());
+  final volts = num_('voltage_now') ?? num_('voltage_min_design');
+  double? wh(String energyKey, String chargeKey) {
+    final e = num_(energyKey);
+    if (e != null) return e / 1e6;
+    final c = num_(chargeKey);
+    if (c != null && volts != null) return c / 1e6 * volts / 1e6;
+    return null;
+  }
+
+  final full = wh('energy_full', 'charge_full');
+  final design = wh('energy_full_design', 'charge_full_design');
+  var power = num_('power_now');
+  if (power == null) {
+    final cur = num_('current_now');
+    if (cur != null && volts != null) power = cur * volts / 1e6; // µA·µV → µW
+  }
+  return {
+    'capacity_pct': num_('capacity')?.round(),
+    'status': (f['status'] ?? '').trim(),
+    'cycles': num_('cycle_count')?.round(),
+    'energy_full_wh': full == null ? null : double.parse(full.toStringAsFixed(2)),
+    'energy_design_wh': design == null ? null : double.parse(design.toStringAsFixed(2)),
+    'power_w': power == null ? null : double.parse((power / 1e6).toStringAsFixed(1)),
+  };
+}
+
+/// Parses `df -P -B1` output into the disks list, skipping pseudo filesystems.
+List<Map<String, Object?>> parseDf(String text, {Set<String>? only}) {
+  final out = <Map<String, Object?>>[];
+  for (final line in text.split('\n').skip(1)) {
+    final p = line.trim().split(RegExp(r'\s+'));
+    if (p.length < 6) continue;
+    final fs = p[0], mount = p.sublist(5).join(' ');
+    if (fs == 'tmpfs' || fs == 'devtmpfs' || fs == 'overlay' || fs == 'shm' ||
+        fs.startsWith('/dev/loop') || fs == 'none') {
+      continue;
+    }
+    if (only != null && only.isNotEmpty && !only.contains(mount)) continue;
+    final total = int.tryParse(p[1]), used = int.tryParse(p[2]);
+    if (total == null || used == null || total == 0) continue;
+    out.add({'mount': mount, 'used_bytes': used, 'total_bytes': total});
+  }
+  return out;
+}
+
+/// Reports mount points as the host sees them when the agent runs in a
+/// container with the host's filesystem mounted under [prefix].
+List<Map<String, Object?>> stripMountPrefix(List<Map<String, Object?>> disks, String prefix) {
+  if (prefix.isEmpty) return disks;
+  return [
+    for (final d in disks)
+      {
+        ...d,
+        'mount': () {
+          final m = d['mount'] as String;
+          if (m == prefix) return '/';
+          return m.startsWith('$prefix/') ? m.substring(prefix.length) : m;
+        }(),
+      }
+  ];
+}

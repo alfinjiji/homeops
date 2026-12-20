@@ -52,6 +52,22 @@ jobs:
           dart analyze
           dart test
 
+  net-sidecar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: native/homeops-net/go.mod
+          cache-dependency-path: native/homeops-net/go.sum
+      - name: Vet + test + build
+        working-directory: native/homeops-net
+        run: |
+          go vet ./...
+          go test ./...
+          go build -o /tmp/homeops-net .
+
   flutter-test:
     runs-on: ubuntu-latest
     timeout-minutes: 8

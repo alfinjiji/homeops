@@ -218,11 +218,10 @@ void main() {
     _phoneSurface(tester);
     await tester.pumpWidget(_shell(FakeApiClient()));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('More'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('Server'));
     await tester.pumpAndSettle();
-    expect(find.text('Home server'), findsOneWidget);
+    await tester.tap(find.text('Services'));
+    await tester.pumpAndSettle();
     expect(find.text('web'), findsOneWidget);
     expect(find.text('Running'), findsOneWidget);
   });
@@ -230,6 +229,8 @@ void main() {
   testWidgets('grocery detail shows batches earliest-first', (tester) async {
     _phoneSurface(tester);
     await tester.pumpWidget(_shell(FakeApiClient()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('More'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Grocery').first);
     await tester.pumpAndSettle();
@@ -299,6 +300,8 @@ void main() {
     _phoneSurface(tester);
     final fake = FakeApiClient();
     await tester.pumpWidget(_shell(fake));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('More'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Grocery').first);
     await tester.pumpAndSettle();

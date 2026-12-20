@@ -32,6 +32,10 @@ docker compose exec api homeops-bootstrap --email you@example.com --password 'â€
 
 Backups: see [`docs/runbooks/backup-restore.md`](docs/runbooks/backup-restore.md).
 
+### Optional: away-from-home access, media backup, host health
+
+Phone and desktop apps can back up photos/videos to the server (shared household gallery, per-account private items), reach the server away from home through an embedded Tailscale node, and show server health and month-wise usage (CPU, memory, temperature, load, battery health, real kWh from a smart plug). See [`docs/runbooks/anywhere-access.md`](docs/runbooks/anywhere-access.md) for setup and current platform limits (`--profile anywhere`, `--profile health`).
+
 ## Install the client app
 
 Get the latest build from [GitHub Releases](https://github.com/alfinjiji/homeops/releases/latest) (or `gh release download -D /tmp/homeops-release`), verify it with the included `sha256sums.txt` (`sha256sum -c sha256sums.txt`), then install for your platform. Clients connect to your server over LAN/VPN â€” enter its address in the **Server URL** field on the login screen before your first login (see the [setup guide](docs/setup-guide.md)).
@@ -70,6 +74,9 @@ cd packages/homeops_shared && dart pub get && dart test
 
 # API (needs a Postgres; integration test expects DATABASE_URL)
 cd services/api && dart pub get && dart analyze && dart test
+
+# Tunnel sidecar (Go)
+cd native/homeops-net && go vet ./... && go test ./...
 
 # Flutter app
 cd apps/homeops && flutter pub get && flutter analyze && flutter test

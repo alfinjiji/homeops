@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import 'cache_store.dart';
 import 'models.dart';
+import 'models_media.dart';
 
 abstract class TokenStore {
   Future<String?> readAccess();
@@ -87,7 +88,13 @@ class AdjustResult {
 }
 
 class ApiClient {
+  /// The server's identity (what the user entered). Cached data is keyed to it.
   String baseUrl;
+
+  /// Where requests actually go right now: the home URL, or the local proxy
+  /// of the private tunnel when away. Null means [baseUrl].
+  String? routeUrl;
+  String get _origin => routeUrl ?? baseUrl;
   final TokenStore tokens;
   final OfflineCache? cache;
   final http.Client _http;
@@ -99,8 +106,11 @@ class ApiClient {
   Future<bool>? _refreshing;
   static const _timeout = Duration(seconds: 20);
   static const _uploadTimeout = Duration(seconds: 90);
+  /// Headers added to every request (the local tunnel proxy token).
+  final Map<String, String> extraHeaders = {};
   String? householdId;
   String? userEmail;
+  String? userId;
   String? userRole;
 
   ApiClient({
@@ -140,6 +150,7 @@ class ApiClient {
   Future<void> _storeAuth(Map<String, dynamic> j) async {
     final userId = (j['user'] as Map?)?['id']?.toString();
     if (userId != null) await _claimCache('$baseUrl|$userId');
+    this.userId = userId;
     sessionExpired.value = false;
     await tokens.write(
       j['access_token'].toString(),
@@ -202,6 +213,7 @@ class ApiClient {
     householdId = null;
     userEmail = null;
     userRole = null;
+    userId = null;
   }
 
   /// Refresh tokens are single-use, so concurrent callers must share one
@@ -215,8 +227,8 @@ class ApiClient {
     try {
       final res = await _http
           .post(
-            Uri.parse('$baseUrl/auth/refresh'),
-            headers: {'content-type': 'application/json'},
+            Uri.parse('$_origin/auth/refresh'),
+            headers: {'content-type': 'application/json', ...extraHeaders},
             body: jsonEncode({'refresh_token': refresh}),
           )
           .timeout(_timeout);
@@ -239,7 +251,7 @@ class ApiClient {
   }
 
   Uri _uri(String path, bool withHousehold) {
-    var uri = Uri.parse('$baseUrl$path');
+    var uri = Uri.parse('$_origin$path');
     if (withHousehold &&
         householdId != null &&
         !uri.queryParameters.containsKey('household_id')) {
@@ -268,7 +280,7 @@ class ApiClient {
         !path.startsWith('/invites')) {
       payload['household_id'] = householdId;
     }
-    final headers = <String, String>{'content-type': 'application/json'};
+    final headers = <String, String>{'content-type': 'application/json', ...extraHeaders};
     if (auth) {
       final access = await tokens.readAccess();
       if (access != null) headers['authorization'] = 'Bearer $access';
@@ -709,6 +721,7 @@ class ApiClient {
     final j = await _request('GET', '/auth/me');
     final profile = ProfileData.fromJson(j);
     userEmail = profile.email;
+    userId = profile.id;
     userRole = profile.primaryRole;
     householdId ??= profile.memberships.isEmpty
         ? householdId
@@ -817,8 +830,8 @@ class ApiClient {
     try {
       res = await _http
           .get(
-            Uri.parse('$baseUrl/receipts/$receiptId/content'),
-            headers: {if (access != null) 'authorization': 'Bearer $access'},
+            Uri.parse('$_origin/receipts/$receiptId/content'),
+            headers: {...extraHeaders, if (access != null) 'authorization': 'Bearer $access'},
           )
           .timeout(_uploadTimeout);
     } catch (e) {
@@ -839,6 +852,218 @@ class ApiClient {
 
   Future<void> deleteReceipt(String receiptId) async {
     await _request('DELETE', '/receipts/$receiptId');
+  }
+
+
+  // ---- binary requests (media bytes, upload chunks) ----
+
+  Future<http.Response> _raw(
+    String method,
+    String path, {
+    List<int>? bytes,
+    Map<String, String> headers = const {},
+    Duration? timeout,
+    bool retry = true,
+  }) async {
+    final h = <String, String>{...extraHeaders, ...headers};
+    final access = await tokens.readAccess();
+    if (access != null) h['authorization'] = 'Bearer $access';
+    http.Response res;
+    try {
+      final uri = _uri(path, method == 'GET');
+      final req = http.Request(method, uri)..headers.addAll(h);
+      if (bytes != null) req.bodyBytes = bytes;
+      final streamed = await _http.send(req).timeout(timeout ?? _uploadTimeout);
+      res = await http.Response.fromStream(streamed);
+    } catch (e) {
+      offline.value = true;
+      throw ApiNetworkException(e.toString());
+    }
+    if (res.statusCode == 401 && retry && await _refreshTokens()) {
+      return _raw(method, path, bytes: bytes, headers: headers, timeout: timeout, retry: false);
+    }
+    offline.value = false;
+    return res;
+  }
+
+  ApiException _rawError(http.Response res) {
+    Map<String, dynamic> m = {};
+    try {
+      final d = jsonDecode(res.body);
+      if (d is Map) m = d.cast<String, dynamic>();
+    } catch (_) {}
+    return ApiException(res.statusCode, m['code']?.toString() ?? 'error',
+        m['message']?.toString() ?? 'request failed (${res.statusCode})');
+  }
+
+  /// Cheap reachability check (public /health).
+  Future<void> ping() async {
+    final res = await _raw('GET', '/health', timeout: const Duration(seconds: 3), retry: false);
+    if (res.statusCode != 200) throw _rawError(res);
+  }
+
+  // ---- media library ----
+
+  Future<MediaPage> getMediaPage({String? cursor, String? folder, int limit = 60}) async {
+    final q = <String>['limit=$limit'];
+    if (cursor != null) q.add('cursor=${Uri.encodeQueryComponent(cursor)}');
+    if (folder != null) q.add('folder=${Uri.encodeQueryComponent(folder)}');
+    return MediaPage.fromJson(await _request('GET', '/media?${q.join('&')}'));
+  }
+
+  Future<MediaSummary> getMediaSummary() async =>
+      MediaSummary.fromJson(await _request('GET', '/media/summary'));
+
+  /// Original (or 320px thumbnail) bytes. Throws [ApiException] 404 when the
+  /// item is gone, private to someone else, or has no thumbnail (videos).
+  Future<Uint8List> getMediaBytes(String id, {bool thumb = false}) async {
+    final res = await _raw('GET', '/media/$id/${thumb ? 'thumb' : 'file'}', timeout: _uploadTimeout);
+    if (res.statusCode != 200) throw _rawError(res);
+    return res.bodyBytes;
+  }
+
+  Future<MediaItem> setMediaVisibility(String id, String visibility) async =>
+      MediaItem.fromJson(await _request('PATCH', '/media/$id', body: {'visibility': visibility}));
+
+  Future<void> deleteMedia(String id) async {
+    await _request('DELETE', '/media/$id');
+  }
+
+  Future<bool> getMediaDefaultPrivate() async =>
+      (await _request('GET', '/media/settings'))['default_private'] == true;
+
+  Future<void> setMediaDefaultPrivate(bool value) async {
+    await _request('PATCH', '/media/settings', body: {'default_private': value});
+  }
+
+  /// Which of [hashes] the server holds for *you* — the only ones that may be
+  /// deleted from this device by "Free up space".
+  Future<Set<String>> verifyMedia(List<String> hashes) async {
+    final stored = <String>{};
+    for (var i = 0; i < hashes.length; i += 500) {
+      final j = await _request('POST', '/media/verify',
+          body: {'sha256': hashes.sublist(i, i + 500 > hashes.length ? hashes.length : i + 500)});
+      stored.addAll((j['stored'] as List? ?? const []).map((e) => e.toString()));
+    }
+    return stored;
+  }
+
+  // ---- resumable uploads ----
+
+  Future<UploadTicket> startUpload({
+    required String sha256,
+    required int sizeBytes,
+    required String filename,
+    required String mime,
+    required DateTime takenAt,
+    String? folder,
+    String? visibility,
+    String? deviceId,
+  }) async =>
+      UploadTicket.fromJson(await _request('POST', '/media/uploads', body: {
+        'sha256': sha256,
+        'size_bytes': sizeBytes,
+        'filename': filename,
+        'mime': mime,
+        'taken_at': takenAt.toUtc().toIso8601String(),
+        'folder': folder,
+        'visibility': visibility,
+        'device_id': deviceId,
+      }..removeWhere((_, v) => v == null)));
+
+  Future<int> uploadOffset(String uploadId) async =>
+      ((await _request('GET', '/media/uploads/$uploadId'))['offset'] as num).toInt();
+
+  /// Sends one chunk; returns the new offset. When the server is at a
+  /// different offset (a retry after a lost reply) the server's offset is
+  /// returned so the caller simply continues from there.
+  Future<int> appendChunk(String uploadId, int offset, List<int> bytes) async {
+    final res = await _raw('PATCH', '/media/uploads/$uploadId',
+        bytes: bytes, headers: {'upload-offset': '$offset', 'content-type': 'application/octet-stream'});
+    if (res.statusCode == 200) {
+      return ((jsonDecode(res.body) as Map)['offset'] as num).toInt();
+    }
+    if (res.statusCode == 409) return uploadOffset(uploadId);
+    throw _rawError(res);
+  }
+
+  Future<MediaItem> completeUpload(String uploadId) async =>
+      MediaItem.fromJson(await _request('POST', '/media/uploads/$uploadId/complete'));
+
+  // ---- host health & usage ----
+
+  Future<HostHealth> getHostHealth() async =>
+      HostHealth.fromJson(await _request('GET', '/server/health'));
+
+  Future<List<UsageMetric>> getUsageMetrics() async {
+    final j = await _request('GET', '/usage/metrics');
+    return (j['items'] as List? ?? const [])
+        .map((e) => UsageMetric.fromJson((e as Map).cast<String, dynamic>()))
+        .toList();
+  }
+
+  Future<UsageSeries> getUsageSeries(String id, {int? months}) async =>
+      UsageSeries.fromJson(await _request(
+          'GET', '/usage/metrics/$id/series${months == null ? '' : '?months=$months'}'));
+
+  Future<UsageMetric> createUsageMetric({
+    required String name,
+    required String unit,
+    String source = 'manual',
+    String? plugKind,
+    String? plugUrl,
+  }) async =>
+      UsageMetric.fromJson(await _request('POST', '/usage/metrics', body: {
+        'name': name,
+        'unit': unit,
+        'source': source,
+        if (plugKind != null) 'plug_kind': plugKind,
+        if (plugUrl != null) 'plug_url': plugUrl,
+      }));
+
+  Future<UsageMetric> patchUsageMetric(String id, Map<String, Object?> body) async =>
+      UsageMetric.fromJson(await _request('PATCH', '/usage/metrics/$id', body: body));
+
+  Future<void> deleteUsageMetric(String id) async {
+    await _request('DELETE', '/usage/metrics/$id');
+  }
+
+  Future<void> addUsageReading(String id, DateTime date, double value) async {
+    final d = '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+    await _request('POST', '/usage/metrics/$id/readings', body: {'date': d, 'value': value});
+  }
+
+  // ---- devices & pairing ----
+
+  Future<List<DeviceInfo>> getDevices({bool all = false}) async {
+    final j = await _request('GET', all ? '/devices?all=1' : '/devices');
+    return (j['items'] as List? ?? const [])
+        .map((e) => DeviceInfo.fromJson((e as Map).cast<String, dynamic>()))
+        .toList();
+  }
+
+  Future<PairingOffer> createPairing() async =>
+      PairingOffer.fromJson(await _request('POST', '/devices/pairing', body: {'for': 'self'}));
+
+  Future<void> revokeDevice(String id) async {
+    await _request('DELETE', '/devices/$id');
+  }
+
+  /// Exchanges a pairing code for a session on this device (no login needed).
+  Future<Map<String, dynamic>> pairDevice({
+    required String code,
+    required String deviceName,
+    required String platform,
+    String? nodeId,
+  }) async {
+    final j = await _request('POST', '/devices/pair', auth: false, body: {
+      'pairing_code': code,
+      'device_name': deviceName,
+      'platform': platform,
+      if (nodeId != null) 'node_id': nodeId,
+    });
+    await _storeAuth(j);
+    return j;
   }
 
   Future<Map<String, dynamic>> telegramLinkCode() =>
