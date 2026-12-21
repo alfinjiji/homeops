@@ -1,12 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'cache_store.dart';
 
-bool get isLinuxPlatform => Platform.isLinux;
-bool get isAndroidPlatform => Platform.isAndroid;
+bool get isLinuxPlatform => !kIsWeb && Platform.isLinux;
+bool get isAndroidPlatform => !kIsWeb && Platform.isAndroid;
 
 /// One downloadable file attached to a GitHub release.
 class ReleaseAsset {

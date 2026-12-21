@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../src/nav.dart';
@@ -28,6 +29,7 @@ class MoreScreen extends StatelessWidget {
         const SizedBox(height: 14),
         GroupCard(children: [
           for (final (screen, title, subtitle) in _items)
+            if (!kIsWeb || screen != AppScreen.sync)
             ListTile(
               key: ValueKey('more-${screen.name}'),
               leading: IconBadge(screen.icon, color: kLink),

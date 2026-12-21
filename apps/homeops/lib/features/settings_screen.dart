@@ -11,6 +11,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import '../src/theme.dart';
 import '../src/update_check.dart';
 import 'devices_section.dart';
+import 'web_app_section.dart';
 import 'update_banner.dart';
 import '../src/widgets.dart';
 
@@ -54,9 +55,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }();
   }
 
-  /// Linux cannot schedule notifications for later.
+  /// Linux and browsers cannot schedule notifications for later.
   static bool get _schedulesNotifications =>
-      defaultTargetPlatform != TargetPlatform.linux;
+      !kIsWeb && defaultTargetPlatform != TargetPlatform.linux;
 
   bool get _isAdmin => widget.api.userRole == 'admin';
 
@@ -205,52 +206,56 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
         ),
         DevicesSection(api: widget.api),
-        const SectionLabel('Server connection'),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TextField(
-                  controller: _urlCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'HomeOps server URL',
-                    hintText: 'http://192.168.1.50:8080',
-                    prefixIcon: Icon(Icons.link),
+        WebAppSection(api: widget.api),
+        if (!kIsWeb) ...[
+          const SectionLabel('Server connection'),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: _urlCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'HomeOps server URL',
+                      hintText: 'http://192.168.1.50:8080',
+                      prefixIcon: Icon(Icons.link),
+                    ),
+                    keyboardType: TextInputType.url,
+                    onSubmitted: (_) => _saveUrl(),
                   ),
-                  keyboardType: TextInputType.url,
-                  onSubmitted: (_) => _saveUrl(),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Your LAN or VPN address. Changing it signs you out and reconnects.',
-                  style: context.caption,
-                ),
-                const SizedBox(height: 12),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: FilledButton(
-                    onPressed: _saveUrl,
-                    child: const Text('Save server URL'),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Your LAN or VPN address. Changing it signs you out and reconnects.',
+                    style: context.caption,
                   ),
-                ),
-              ],
+                  const SizedBox(height: 12),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: FilledButton(
+                      onPressed: _saveUrl,
+                      child: const Text('Save server URL'),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
+        ],
         const SectionLabel('App and session'),
         GroupCard(
           children: [
-            ListTile(
-              leading: const IconBadge(Icons.system_update_outlined),
-              title: const Text('Check for updates'),
-              subtitle: const Text('Also checked automatically on startup.'),
-              trailing: TextButton(
-                onPressed: _checkUpdatesManual,
-                child: const Text('Check now'),
+            if (!kIsWeb)
+              ListTile(
+                leading: const IconBadge(Icons.system_update_outlined),
+                title: const Text('Check for updates'),
+                subtitle: const Text('Also checked automatically on startup.'),
+                trailing: TextButton(
+                  onPressed: _checkUpdatesManual,
+                  child: const Text('Check now'),
+                ),
               ),
-            ),
             ListTile(
               leading: IconBadge(Icons.logout, color: context.colors.danger),
               title: Text(

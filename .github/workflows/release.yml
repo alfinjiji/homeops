@@ -4,7 +4,7 @@ name: Release
 # - Single version source of truth: apps/homeops/pubspec.yaml (`x.y.z+build`).
 # - PRs that should ship bump that version; merging to main then cuts the
 #   release automatically: tag vX.Y.Z + GitHub Release with .deb, tarball,
-#   APK and sha256sums.txt. No bump vs. the latest tag = no release.
+#   APK, web app and sha256sums.txt. No bump vs. the latest tag = no release.
 # - workflow_dispatch re-runs detection on main (no-op if already tagged).
 on:
   push:
@@ -130,10 +130,32 @@ jobs:
           path: apps/homeops/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
 
+  web:
+    needs: detect
+    if: needs.detect.outputs.release_needed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Build web
+        working-directory: apps/homeops
+        run: |
+          flutter pub get
+          flutter build web --release --base-href /app/ --no-web-resources-cdn
+          tar -C build/web -czf "$GITHUB_WORKSPACE/homeops-web.tar.gz" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-web
+          path: homeops-web.tar.gz
+          if-no-files-found: error
+
   # Publishes only from main, so a workflow_dispatch on a branch is a safe
   # dry run of the two builds above.
   release:
-    needs: [detect, linux, android]
+    needs: [detect, linux, android, web]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -152,6 +174,10 @@ jobs:
         with:
           name: release-android
           path: apk
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-web
+          path: web
       - name: Assemble release assets + checksums
         env:
           TAG: ${{ needs.detect.outputs.tag }}
@@ -161,6 +187,7 @@ jobs:
           cp dist/homeops_*.deb release-assets/
           cp dist/homeops-linux-x64.tar.gz "release-assets/homeops_${UPSTREAM}_linux-x64.tar.gz"
           cp apk/app-release.apk "release-assets/homeops_${UPSTREAM}_android.apk"
+          cp web/homeops-web.tar.gz "release-assets/homeops_${UPSTREAM}_web.tar.gz"
           cd release-assets && sha256sum homeops_* > sha256sums.txt && ls -la && cat sha256sums.txt
       - name: Create GitHub Release
         env:

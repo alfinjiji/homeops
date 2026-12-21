@@ -1,5 +1,5 @@
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../src/api_client.dart';
@@ -110,7 +110,8 @@ class _GalleryScreenState extends State<GalleryScreen> {
             ? null
             : '${_summary!.count} items · ${formatBytes(_summary!.sizeBytes)} on your home server',
         actions: [
-          IconButton.outlined(onPressed: widget.onOpenSync, tooltip: 'Sync settings', icon: const Icon(Icons.cloud_sync_outlined)),
+          if (!kIsWeb)
+            IconButton.outlined(onPressed: widget.onOpenSync, tooltip: 'Sync settings', icon: const Icon(Icons.cloud_sync_outlined)),
         ],
       ),
       if (folders.isNotEmpty)
@@ -140,14 +141,16 @@ class _GalleryScreenState extends State<GalleryScreen> {
     ];
     if (_items.isEmpty) {
       return Column(children: [
-        Padding(padding: const EdgeInsets.all(16), child: Column(children: header)),
+        PageHeaderBar(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: header)),
         Expanded(
           child: EmptyState(
             icon: Icons.photo_library_outlined,
             title: 'No photos yet',
-            message: 'Choose folders in Sync and your photos and videos will appear here once backed up.',
-            actionLabel: 'Open Sync',
-            onAction: widget.onOpenSync,
+            message: kIsWeb
+                ? 'Photos and videos backed up from the Android and desktop apps appear here.'
+                : 'Choose folders in Sync and your photos and videos will appear here once backed up.',
+            actionLabel: kIsWeb ? null : 'Open Sync',
+            onAction: kIsWeb ? null : widget.onOpenSync,
           ),
         ),
       ]);

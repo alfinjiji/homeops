@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -141,6 +142,8 @@ class _LoginScreenState extends State<LoginScreen> {
           widget.appVersionOverride ??
           (await PackageInfo.fromPlatform()).version;
       if (mounted) setState(() => _currentVersion = current);
+      // The web app is updated on the server, not downloaded.
+      if (kIsWeb) return;
       final info = widget.updateCheck != null
           ? await widget.updateCheck!(current)
           : await checkForUpdateThrottled(
@@ -366,28 +369,34 @@ class _LoginScreenState extends State<LoginScreen> {
                     const SizedBox(height: 8),
                     TextButton.icon(
                       key: const ValueKey('pair-device'),
-                      onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                        builder: (_) => PairScreen(onPair: (info) async {
-                          final err = await widget.onPair!(info);
-                          if (err == null) widget.onLoggedIn();
-                          return err;
-                        }),
-                      )),
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => PairScreen(
+                            onPair: (info) async {
+                              final err = await widget.onPair!(info);
+                              if (err == null) widget.onLoggedIn();
+                              return err;
+                            },
+                          ),
+                        ),
+                      ),
                       icon: const Icon(Icons.qr_code_scanner, size: 18),
                       label: const Text('Pair with QR code'),
                     ),
                   ],
                   const SizedBox(height: 20),
-                  _ConnectionCard(
-                    key: ValueKey(widget.api.baseUrl),
-                    initialUrl: widget.api.baseUrl,
-                    expanded: _connectionExpanded,
-                    onToggleExpanded: () => setState(
-                      () => _connectionExpanded = !_connectionExpanded,
+                  // The web app only talks to the server that served it.
+                  if (!kIsWeb)
+                    _ConnectionCard(
+                      key: ValueKey(widget.api.baseUrl),
+                      initialUrl: widget.api.baseUrl,
+                      expanded: _connectionExpanded,
+                      onToggleExpanded: () => setState(
+                        () => _connectionExpanded = !_connectionExpanded,
+                      ),
+                      onSave: widget.onBaseUrlChanged,
+                      onTest: _testConnection,
                     ),
-                    onSave: widget.onBaseUrlChanged,
-                    onTest: _testConnection,
-                  ),
                   const SizedBox(height: 8),
                   Wrap(
                     alignment: WrapAlignment.center,
@@ -402,21 +411,22 @@ class _LoginScreenState extends State<LoginScreen> {
                             fontSize: 13,
                           ),
                         ),
-                      TextButton.icon(
-                        onPressed: _checkingUpdate
-                            ? null
-                            : () => _checkUpdates(force: true, manual: true),
-                        icon: _checkingUpdate
-                            ? const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.refresh, size: 16),
-                        label: const Text('Check for updates'),
-                      ),
+                      if (!kIsWeb)
+                        TextButton.icon(
+                          onPressed: _checkingUpdate
+                              ? null
+                              : () => _checkUpdates(force: true, manual: true),
+                          icon: _checkingUpdate
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.refresh, size: 16),
+                          label: const Text('Check for updates'),
+                        ),
                     ],
                   ),
                   Text(

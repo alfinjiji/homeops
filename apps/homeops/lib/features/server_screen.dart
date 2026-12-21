@@ -57,8 +57,8 @@ class _ServicesViewState extends State<ServicesView> {
             message: 'The API checks Docker every 15 seconds via docker-socket-proxy. If this stays empty, check DOCKER_API_URL and the proxy service.',
           );
         }
-        final anyStale =
-            data.services.any((s) => s.stale) || data.hosts.any((h) => h.stale);
+        // A host with no services (only the health agent) is not stale.
+        final anyStale = data.services.any((s) => s.stale);
         final byHost = <String, List<ServerService>>{};
         for (final s in data.services) {
           byHost.putIfAbsent(s.hostName, () => []).add(s);

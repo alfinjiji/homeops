@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
@@ -64,11 +65,13 @@ class _HomeOpsRootState extends State<HomeOpsRoot> {
   }
 
   Future<bool> _init() async {
-    var baseUrl = _defaultBaseUrl;
+    // The web app is served by the server it talks to.
+    var baseUrl = kIsWeb ? Uri.base.origin : _defaultBaseUrl;
     try {
       final saved = await _cache.read('settings');
       final data = saved?.data;
-      if (data is Map &&
+      if (!kIsWeb &&
+          data is Map &&
           data['api_base_url'] is String &&
           data['api_base_url'].isNotEmpty) {
         baseUrl = data['api_base_url'] as String;
@@ -215,7 +218,8 @@ class _HomeOpsRootState extends State<HomeOpsRoot> {
                 _session = Future.value(true);
               }),
               onBaseUrlChanged: _onBaseUrlChanged,
-              onPair: _pair,
+              // Pairing sets up the private tunnel, which a browser cannot run.
+              onPair: kIsWeb ? null : _pair,
             );
           }
           return AppShell(
@@ -285,7 +289,8 @@ class _AppShellState extends State<AppShell> {
     widget.api.flushQueue().catchError((_) => 0);
     if (widget.sync != null) unawaited(_sync.start());
     _loadBadge();
-    _checkForUpdates();
+    // The web app is always the version the server serves.
+    if (!kIsWeb) _checkForUpdates();
     _loadProfile();
   }
 
@@ -642,7 +647,8 @@ class _DesktopSidebar extends StatelessWidget {
     AppScreen.reminders,
     AppScreen.notes,
   ];
-  static const _media = [AppScreen.gallery, AppScreen.sync];
+  // A browser cannot back up folders, so the web app has no Sync.
+  static const _media = [AppScreen.gallery, if (!kIsWeb) AppScreen.sync];
   static const _system = [AppScreen.server, AppScreen.settings];
 
   Widget _item(BuildContext context, AppScreen s) {

@@ -73,7 +73,16 @@ class _UtilitiesScreenState extends State<UtilitiesScreen> {
         empty: const SizedBox.shrink(),
         onRetry: _reload,
         builder: (context, data) {
-          final bills = data.billsOverview.where(_isUtility).toList();
+          // Electricity first, in the order of the presets.
+          int rank(BillOverview b) {
+            final i = billPresets.indexWhere((p) => p.category == b.category);
+            return i < 0 ? billPresets.length : i;
+          }
+
+          final bills = data.billsOverview.where(_isUtility).toList()
+            ..sort((a, b) => rank(a) != rank(b)
+                ? rank(a).compareTo(rank(b))
+                : a.name.toLowerCase().compareTo(b.name.toLowerCase()));
           final missing = billPresets
               .where((p) => !bills.any((b) => b.category == p.category))
               .toList();

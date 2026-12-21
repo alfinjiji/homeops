@@ -120,9 +120,9 @@ class _Health extends StatelessWidget {
         ),
         _Stat(
           'Network',
-          '↓ ${_rate(s.netRxBps)}',
+          _rate(s.netRxBps),
           colors.info,
-          sub: '↑ ${_rate(s.netTxBps)}',
+          sub: 'down · up ${_rate(s.netTxBps)}',
           spark: h.netSeries,
           minSpan: 10000,
         ),
@@ -139,6 +139,8 @@ class _Health extends StatelessWidget {
           minSpan: 5,
         ),
       ]),
+      const SizedBox(height: 6),
+      Text('Charts cover the last 24 hours.', style: context.caption),
       if (s.disks.isNotEmpty) ...[
         const SectionLabel('Storage'),
         GroupCard(children: [

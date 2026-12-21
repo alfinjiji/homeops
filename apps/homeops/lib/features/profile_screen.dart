@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
@@ -447,20 +448,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       title: Text('HomeOps ${widget.currentVersion ?? ''}'),
                       subtitle: const Text('Installed version'),
                     ),
-                    const Divider(height: 1),
-                    ListTile(
-                      leading: const Icon(Icons.system_update_outlined),
-                      title: const Text('Updates'),
-                      subtitle: Text(
-                        widget.updateInfo == null
-                            ? 'No update found at startup — check manually anytime.'
-                            : 'HomeOps ${widget.updateInfo!.tag} is available',
+                    if (!kIsWeb) ...[
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.system_update_outlined),
+                        title: const Text('Updates'),
+                        subtitle: Text(
+                          widget.updateInfo == null
+                              ? 'No update found at startup — check manually anytime.'
+                              : 'HomeOps ${widget.updateInfo!.tag} is available',
+                        ),
+                        trailing: TextButton(
+                          onPressed: _busy ? null : _checkUpdatesNow,
+                          child: const Text('Check now'),
+                        ),
                       ),
-                      trailing: TextButton(
-                        onPressed: _busy ? null : _checkUpdatesNow,
-                        child: const Text('Check now'),
-                      ),
-                    ),
+                    ],
                   ],
                 ),
               ),

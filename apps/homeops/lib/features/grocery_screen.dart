@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
@@ -50,11 +51,13 @@ class _GroceryScreenState extends State<GroceryScreen> {
                   title: 'Grocery stock',
                   subtitle: 'Low and expiring items are flagged.',
                   actions: [
-                    IconButton.outlined(
-                      icon: const Icon(Icons.qr_code_scanner),
-                      tooltip: 'Scan barcode',
-                      onPressed: _scanFlow,
-                    ),
+                    // The browser scanner loads code from another site.
+                    if (!kIsWeb)
+                      IconButton.outlined(
+                        icon: const Icon(Icons.qr_code_scanner),
+                        tooltip: 'Scan barcode',
+                        onPressed: _scanFlow,
+                      ),
                     if (wide)
                       FilledButton.icon(
                         onPressed: _addItemDialog,

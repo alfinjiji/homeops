@@ -22,7 +22,7 @@ SMART_EVERY = 30 * 60
 
 
 def now_iso(epoch=None):
-    return datetime.fromtimestamp(epoch or time.time(), timezone.utc).isoformat()
+    return datetime.fromtimestamp(time.time() if epoch is None else epoch, timezone.utc).isoformat()
 
 
 def run(*cmd, timeout=20):

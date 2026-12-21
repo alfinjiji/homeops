@@ -13,7 +13,17 @@ class SparkPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (values.length < 2) return;
+    if (values.length < 2) {
+      // No history yet: a dashed baseline, so the space does not look broken.
+      final dash = Paint()
+        ..color = color.withValues(alpha: 0.35)
+        ..strokeWidth = 2;
+      for (var x = 0.0; x < size.width; x += 10) {
+        canvas.drawLine(Offset(x, size.height - 1),
+            Offset((x + 4).clamp(0, size.width), size.height - 1), dash);
+      }
+      return;
+    }
     var lo = values.reduce((a, b) => a < b ? a : b);
     var hi = values.reduce((a, b) => a > b ? a : b);
     if (hi - lo < minSpan) {
@@ -95,6 +105,22 @@ class BarChart extends StatelessWidget {
   }
 }
 
+/// The next round number at or above [v], so the scale reads 0, 600, 1,200
+/// and not 0, 583.64, 1,167.27.
+double niceCeiling(double v) {
+  var unit = 1.0;
+  while (unit * 10 <= v) {
+    unit *= 10;
+  }
+  while (unit > v) {
+    unit /= 10;
+  }
+  for (final step in const [1.0, 1.2, 1.6, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0]) {
+    if (step * unit >= v * 0.999999) return step * unit;
+  }
+  return 10 * unit;
+}
+
 class _BarPainter extends CustomPainter {
   final List<Bar> bars;
   final String Function(double) format;
@@ -121,7 +147,7 @@ class _BarPainter extends CustomPainter {
       if ((b.ghost ?? 0) > top) top = b.ghost!;
     }
     final empty = top <= 0;
-    if (empty) top = 1;
+    top = empty ? 1 : niceCeiling(top);
 
     const labelBand = 22.0, headroom = 8.0;
     final ticks = empty ? <double>[0] : <double>[0, top / 2, top];

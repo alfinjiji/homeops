@@ -2,7 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
+
+import 'web_store_stub.dart' if (dart.library.js_interop) 'web_store.dart';
 
 class CachedPayload {
   final Object? data;
@@ -35,19 +38,38 @@ class OfflineCache {
     return File('${dir.path}/$safe.json');
   }
 
+  static const _webPrefix = 'homeops.';
+
   Future<void> save(String key, Object? data) async {
-    final f = await _file(key);
-    await f.writeAsString(jsonEncode({
+    final payload = jsonEncode({
       'fetched_at': DateTime.now().toUtc().toIso8601String(),
       'data': data,
-    }));
+    });
+    if (kIsWeb) {
+      try {
+        webWrite('$_webPrefix$key', payload);
+      } catch (_) {
+        // Storage is full or blocked: the app works, just without a cache.
+      }
+      return;
+    }
+    final f = await _file(key);
+    await f.writeAsString(payload);
   }
 
   Future<CachedPayload?> read(String key) async {
     try {
-      final f = await _file(key);
-      if (!await f.exists()) return null;
-      final decoded = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+      final String text;
+      if (kIsWeb) {
+        final stored = webRead('$_webPrefix$key');
+        if (stored == null) return null;
+        text = stored;
+      } else {
+        final f = await _file(key);
+        if (!await f.exists()) return null;
+        text = await f.readAsString();
+      }
+      final decoded = jsonDecode(text) as Map<String, dynamic>;
       return CachedPayload(
         decoded['data'],
         DateTime.tryParse(decoded['fetched_at'].toString()) ?? DateTime.now(),
@@ -61,6 +83,15 @@ class OfflineCache {
   /// queued changes). Device settings and the update check survive.
   Future<void> clearUserData() async {
     const keep = {'settings.json', 'update_check.json', 'sync_settings.json', 'pairing.json'};
+    if (kIsWeb) {
+      for (final key in webKeys()) {
+        if (key.startsWith(_webPrefix) &&
+            !keep.contains('${key.substring(_webPrefix.length)}.json')) {
+          webRemove(key);
+        }
+      }
+      return;
+    }
     try {
       await for (final f in (await _directory()).list()) {
         if (f is File && !keep.contains(f.uri.pathSegments.last)) {
