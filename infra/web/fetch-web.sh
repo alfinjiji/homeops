@@ -9,8 +9,10 @@ cd "$(dirname "$0")"
 repo=alfinjiji/homeops
 tag=${1:-}
 if [[ -z $tag ]]; then
-  tag=$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest" |
-    grep -m1 '"tag_name"' | cut -d'"' -f4)
+  # Read the whole reply first: piping into grep -m1 closes the pipe early,
+  # which makes curl fail.
+  latest=$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest")
+  tag=$(grep -m1 '"tag_name"' <<<"$latest" | cut -d'"' -f4)
 fi
 [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "unexpected tag: $tag" >&2; exit 1; }
 file="homeops_${tag#v}_web.tar.gz"
