@@ -19,6 +19,7 @@ Flow (`.github/workflows/release.yml`):
      creates the GitHub Release with generated notes.
 3. Assets on every release: `homeops_<ver>-<build>_amd64.deb`,
    `homeops_<ver>_linux-x64.tar.gz`, `homeops_<ver>_android.apk`,
+   `homeops_<ver>_web.tar.gz` (served by the server, see `web-app.md`),
    `sha256sums.txt`. The workflow is also manually dispatchable from `main`
    (no-op when the current pubspec version is already tagged).
 

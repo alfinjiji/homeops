@@ -1,6 +1,12 @@
 # iPhone web app (PWA) — Implementation Plan
 Status: Approved · Build order: 2 of 2 · Date: 2026-12-21 · Type: Feature
 
+> **Progress:** the installable app is delivered (FR-1, FR-2; see
+> `docs/runbooks/web-app.md`). Still open: camera scanning (FR-3), photo
+> backup (FR-4 to FR-6) and push reminders (FR-7). The API no longer sends
+> CORS headers: the web app is same-origin. A future migration here takes the
+> next free number, not `005`.
+
 ## 1. Summary
 Give the iPhone 12 (iOS 18.4 or later) HomeOps as an installable web app built from the existing
 Flutter code, served by the home server over its Tailscale HTTPS address, with a manual
