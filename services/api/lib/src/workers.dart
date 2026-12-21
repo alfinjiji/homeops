@@ -283,6 +283,8 @@ Future<Map<String, Object?>> runReminderTick(
 }
 
 final _linkLimiter = RateLimiter(maxAttempts: 5);
+// Across all chats, so a code cannot be guessed from many accounts at once.
+final _linkGlobal = RateLimiter(maxAttempts: 50);
 
 /// Handles one poll batch: `/link <code>` and `/start`. Returns next offset.
 Future<int> processTelegramUpdates(Db db, TelegramBot bot, int offset) async {
@@ -299,7 +301,8 @@ Future<int> processTelegramUpdates(Db db, TelegramBot bot, int offset) async {
           continue;
         }
         // 6-digit codes are guessable without a limit.
-        if (!_linkLimiter.allow('${u.chatId}', DateTime.now().toUtc())) {
+        if (!_linkLimiter.allow('${u.chatId}', DateTime.now().toUtc()) ||
+            !_linkGlobal.allow('all', DateTime.now().toUtc())) {
           await bot.sendMessage(u.chatId, 'Too many attempts. Try again later.');
           continue;
         }

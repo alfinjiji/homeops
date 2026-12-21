@@ -245,6 +245,23 @@ class HouseholdHandler {
       ORDER BY o.paid_at DESC, o.due_date DESC LIMIT 5
     ''', {'h': hid});
 
+    // Every active bill with when it was last paid and what is due next.
+    final overview = await db.query('''
+      SELECT b.id, b.name, b.currency, b.unit, c.name AS category,
+             p.paid_at, p.paid_amount_cents, p.units,
+             n.due_date AS next_due, n.expected_amount_cents AS next_amount
+      FROM bills b
+      LEFT JOIN categories c ON c.id = b.category_id
+      LEFT JOIN LATERAL (
+        SELECT paid_at, paid_amount_cents, units FROM bill_occurrences
+        WHERE bill_id=b.id AND paid_at IS NOT NULL ORDER BY paid_at DESC, due_date DESC LIMIT 1) p ON true
+      LEFT JOIN LATERAL (
+        SELECT due_date, expected_amount_cents FROM bill_occurrences
+        WHERE bill_id=b.id AND status<>'paid' ORDER BY due_date LIMIT 1) n ON true
+      WHERE b.household_id=@h AND b.archived_at IS NULL AND b.is_active
+      ORDER BY b.name LIMIT 30
+    ''', {'h': hid});
+
     Map<String, Object?> occWithBill(Map<String, Object?> r) => {
           ...occurrenceJson(r, today),
           'bill_name': r['bill_name'],
@@ -263,6 +280,21 @@ class HouseholdHandler {
         'low_stock_items': low,
         'open_reminders': openReminders,
       },
+      'bills_overview': [
+        for (final r in overview)
+          {
+            'bill_id': r['id'].toString(),
+            'name': r['name'],
+            'category': r['category'],
+            'currency': r['currency'],
+            'unit': r['unit'],
+            'last_paid_at': asDate(r['paid_at']) == null ? null : isoDate(asDate(r['paid_at'])),
+            'last_paid_cents': asInt(r['paid_amount_cents']),
+            'last_units': asDouble(r['units']),
+            'next_due': asDate(r['next_due']) == null ? null : isoDate(asDate(r['next_due'])),
+            'next_amount_cents': asInt(r['next_amount']),
+          }
+      ],
       'upcoming_bills': upcoming.map(occWithBill).toList(),
       'recent_payments': recent.map(occWithBill).toList(),
     });

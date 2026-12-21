@@ -7,16 +7,47 @@ import 'package:http/http.dart' as http;
 import '../lib/src/agent_metrics.dart';
 
 /// homeops-agent: samples the host (CPU, memory, load, temperature, battery,
-/// disks, network) once a minute and pushes it to the API. It runs on the
-/// host or in a container with /proc and /sys mounted read-only.
+/// drives, network, uptime) every few seconds and pushes it to the API. It
+/// runs on the host or in a container with /proc, /sys and / mounted
+/// read-only.
 ///
 /// Environment: HOMEOPS_API_URL, AGENT_TOKEN (required); HOSTNAME_LABEL,
-/// PROC_ROOT (/proc), SYS_ROOT (/sys), DISK_PATHS (comma list, default /),
-/// HOST_ROOT_PREFIX (stripped from reported mount points),
-/// SAMPLE_SECONDS (60).
+/// PROC_ROOT (/proc), SYS_ROOT (/sys), HOST_ROOT_PREFIX (where the host's /
+/// is mounted), DISK_PATHS (comma list; default: every mounted drive),
+/// HOST_STATUS_FILE (written by infra/host/homeops-hostinfo), SAMPLE_SECONDS
+/// (10).
 String? _read(String path) {
   try {
     return File(path).readAsStringSync();
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Runs `df` for one path. A failing drive can leave it stuck, so it is killed
+/// after a few seconds instead of stalling every later sample.
+Future<String> _df(String path) async {
+  try {
+    final p = await Process.start('df', ['-P', '-B1', path]);
+    final out = p.stdout.transform(utf8.decoder).join();
+    unawaited(p.stderr.drain<void>());
+    await p.exitCode.timeout(const Duration(seconds: 3));
+    return await out.timeout(const Duration(seconds: 1));
+  } on TimeoutException {
+    stderr.writeln('df timed out on $path');
+    return '';
+  } catch (_) {
+    return '';
+  }
+}
+
+/// The host status report, or null when it is missing or stale.
+Map<String, Object?>? _hostStatus(String path) {
+  try {
+    final j = jsonDecode(File(path).readAsStringSync()) as Map;
+    final at = DateTime.parse(j['updated_at'].toString());
+    if (DateTime.now().toUtc().difference(at) > const Duration(minutes: 5)) return null;
+    return j.cast<String, Object?>();
   } catch (_) {
     return null;
   }
@@ -33,19 +64,54 @@ Future<void> main() async {
   final proc = env['PROC_ROOT'] ?? '/proc';
   final sys = env['SYS_ROOT'] ?? '/sys';
   final label = env['HOSTNAME_LABEL'] ?? (_read('$proc/sys/kernel/hostname')?.trim() ?? Platform.localHostname);
-  final diskPaths = (env['DISK_PATHS'] ?? '/').split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+  final diskPaths = (env['DISK_PATHS'] ?? '').split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
   final hostPrefix = env['HOST_ROOT_PREFIX'] ?? '';
-  final every = Duration(seconds: int.tryParse(env['SAMPLE_SECONDS'] ?? '') ?? 60);
+  final statusFile = env['HOST_STATUS_FILE'] ?? '$hostPrefix/var/lib/homeops/status.json';
+  final every = Duration(seconds: int.tryParse(env['SAMPLE_SECONDS'] ?? '') ?? 10);
   final client = http.Client();
-  CpuTimes? prev = parseCpuStat(_read('$proc/stat') ?? '');
+  CpuTimes? prevCpu = parseCpuStat(_read('$proc/stat') ?? '');
+  ({int rx, int tx, DateTime at})? prevNet;
+
+  /// The host's network counters. `$proc/net` points at the reader's own
+  /// network namespace, which in a container is only the container's traffic;
+  /// process 1 is in the host's.
+  String netDev() => _read('$proc/1/net/dev') ?? _read('$proc/net/dev') ?? '';
+
+  Future<List<Map<String, Object?>>> disks() async {
+    final List<({String path, String mount, String? device})> wanted = diskPaths.isNotEmpty
+        ? [for (final p in diskPaths) (path: p, mount: p, device: null)]
+        : [
+            for (final m in parseMounts(_read('$proc/1/mounts') ?? _read('$proc/mounts') ?? ''))
+              (path: m.mount == '/' && hostPrefix.isNotEmpty ? hostPrefix : '$hostPrefix${m.mount}',
+               mount: m.mount, device: m.device)
+          ];
+    final out = <Map<String, Object?>>[];
+    for (final w in wanted) {
+      final sizes = parseDf(await _df(w.path));
+      if (sizes.isEmpty) continue;
+      final mount = stripMountPrefix([sizes.first], hostPrefix).first['mount'] as String;
+      // A drive that is not visible in here reports its parent filesystem.
+      if (w.device != null && mount != w.mount) continue;
+      out.add({
+        ...sizes.first,
+        'mount': mount,
+        if (w.device != null) 'device': w.device,
+        'kind': diskKind(mount),
+      });
+    }
+    return out;
+  }
 
   Future<Map<String, Object?>> sample() async {
     final cur = parseCpuStat(_read('$proc/stat') ?? '');
-    final cpu = cpuPercent(prev, cur);
-    prev = cur;
+    final cpu = cpuPercent(prevCpu, cur);
+    prevCpu = cur;
     final mem = parseMeminfo(_read('$proc/meminfo') ?? '');
     final load = parseLoadavg(_read('$proc/loadavg') ?? '');
-    final net = parseNetDev(_read('$proc/net/dev') ?? '');
+    final net = parseNetDev(netDev());
+    final now = DateTime.now();
+    final last = prevNet;
+    prevNet = (rx: net.rx, tx: net.tx, at: now);
 
     final zones = <(String, int)>[];
     final tz = Directory('$sys/class/thermal');
@@ -71,13 +137,6 @@ Future<void> main() async {
       }
     }
 
-    var disks = <Map<String, Object?>>[];
-    try {
-      // df exits non-zero when one path is missing but still reports the rest.
-      final r = await Process.run('df', ['-P', '-B1', ...diskPaths]);
-      disks = stripMountPrefix(parseDf(r.stdout as String), hostPrefix);
-    } catch (_) {}
-
     return {
       'hostname': label,
       'cpu_pct': cpu,
@@ -85,13 +144,22 @@ Future<void> main() async {
       if (load != null) ...{'load1': load.l1, 'load5': load.l5, 'load15': load.l15},
       'temp_c': pickTemperature(zones),
       'battery': battery,
-      'disks': disks,
+      'disks': await disks(),
       'net_rx_bytes': net.rx,
       'net_tx_bytes': net.tx,
+      if (last != null) ...{
+        'net_rx_bps': byteRate(last.rx, net.rx, now.difference(last.at)),
+        'net_tx_bps': byteRate(last.tx, net.tx, now.difference(last.at)),
+      },
+      'uptime_s': parseUptime(_read('$proc/uptime') ?? ''),
+      'host_status': _hostStatus(statusFile),
     };
   }
 
+  var busy = false;
   Future<void> push() async {
+    if (busy) return; // a slow sample must not pile up behind itself
+    busy = true;
     try {
       final res = await client
           .post(Uri.parse('$api/agent/samples'),
@@ -101,6 +169,8 @@ Future<void> main() async {
       if (res.statusCode != 202) stderr.writeln('API answered ${res.statusCode}: ${res.body}');
     } catch (e) {
       stderr.writeln('push failed: $e');
+    } finally {
+      busy = false;
     }
   }
 

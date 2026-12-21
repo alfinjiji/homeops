@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:shelf/shelf.dart';
 
@@ -48,7 +49,7 @@ class HostHealthHandler {
   final AuthService auth;
   HostHealthHandler(this.db, this.config, this.auth);
 
-  /// POST /agent/samples — the host agent pushes one sample a minute.
+  /// POST /agent/samples — the host agent pushes one sample every few seconds.
   /// Authenticated by AGENT_TOKEN, not a user session.
   Future<Response> ingest(Request req) async {
     final token = config.agentToken;
@@ -75,10 +76,28 @@ class HostHealthHandler {
     }
     final rx = _int(b['net_rx_bytes']);
     final tx = _int(b['net_tx_bytes']);
+    final status = b['host_status'] is Map ? _jsonMap(b['host_status']) : null;
+    final bat_ = _jsonMap(battery);
+    // Whole-machine draw while on battery; otherwise the processor sensor.
+    final discharging = '${bat_?['status']}'.toLowerCase() == 'discharging';
+    final batteryW = discharging ? _num(bat_?['power_w']) : null;
+    final sensorW = _num(status?['power_w']);
+    final extra = <String, Object?>{
+      'uptime_s': _int(b['uptime_s']),
+      'net_rx_bps': _num(b['net_rx_bps']),
+      'net_tx_bps': _num(b['net_tx_bps']),
+      'power_w': (batteryW != null && batteryW > 0) ? batteryW : sensorW,
+      'power_source': (batteryW != null && batteryW > 0)
+          ? 'battery'
+          : sensorW != null
+              ? 'processor'
+              : null,
+      'status': status,
+    };
     await db.query('''
       INSERT INTO host_samples(host_id, resolution, ts, cpu_pct, mem_used_bytes, mem_total_bytes,
-        load1, load5, load15, temp_c, battery, disks, net_rx_bytes, net_tx_bytes)
-      VALUES (@h::uuid, 'raw', @ts, @cpu, @mu, @mt, @l1, @l5, @l15, @t, @bat::jsonb, @dk::jsonb, @rx, @tx)
+        load1, load5, load15, temp_c, battery, disks, net_rx_bytes, net_tx_bytes, extra)
+      VALUES (@h::uuid, 'raw', @ts, @cpu, @mu, @mt, @l1, @l5, @l15, @t, @bat::jsonb, @dk::jsonb, @rx, @tx, @x::jsonb)
       ON CONFLICT (host_id, resolution, ts) DO NOTHING
     ''', {
       'h': host!['id'].toString(),
@@ -94,15 +113,20 @@ class HostHealthHandler {
       'dk': disks == null ? null : jsonEncode(disks),
       'rx': rx,
       'tx': tx,
+      'x': jsonEncode(extra),
     });
-    // Network totals feed the household's "Internet" usage metrics.
-    if (rx != null && tx != null) {
-      await db.query('''
-        INSERT INTO usage_counters(metric_id, ts, counter)
-        SELECT id, @now, @c FROM usage_metrics WHERE source='net_counters'
-        ON CONFLICT (metric_id, ts) DO NOTHING
-      ''', {'now': now, 'c': rx + tx});
-    }
+    // Network totals and processor energy feed the usage metrics. One point a
+    // minute is plenty for monthly totals, however often the agent samples.
+    Future<void> count(String source, num value) => db.query('''
+      INSERT INTO usage_counters(metric_id, ts, counter)
+      SELECT m.id, @now, @c FROM usage_metrics m
+      WHERE m.source=@s AND NOT EXISTS (
+        SELECT 1 FROM usage_counters u WHERE u.metric_id=m.id AND u.ts > @recent)
+      ON CONFLICT (metric_id, ts) DO NOTHING
+    ''', {'now': now, 'c': value, 's': source, 'recent': now.subtract(const Duration(seconds: 55))});
+    if (rx != null && tx != null) await count('net_counters', rx + tx);
+    final energy = _num(status?['energy_wh']);
+    if (energy != null) await count('server_power', energy);
     return jsonOk({'ok': true}, status: 202);
   }
 
@@ -111,6 +135,7 @@ class HostHealthHandler {
     final ts = asDateTime(r['ts'])!.toUtc();
     final memUsed = asInt(r['mem_used_bytes']);
     final memTotal = asInt(r['mem_total_bytes']);
+    final extra = _jsonMap(r['extra']) ?? const <String, Object?>{};
     return {
       'ts': ts.toIso8601String(),
       'stale': now.difference(ts) > hostStaleAfter,
@@ -126,12 +151,48 @@ class HostHealthHandler {
       'temp_c': asDouble(r['temp_c']),
       'battery': bat == null ? null : {...bat, 'health_pct': batteryHealthPct(bat)},
       'disks': _jsonList(r['disks']),
+      'uptime_s': _int(extra['uptime_s']),
+      'net_rx_bps': _num(extra['net_rx_bps']),
+      'net_tx_bps': _num(extra['net_tx_bps']),
+      'power_w': _num(extra['power_w']),
+      'power_source': extra['power_source'],
+    };
+  }
+
+  /// The timer result from the host, plus the newest dump on the storage pool.
+  /// Null when neither is known.
+  Future<Map<String, Object?>?> _backup(Map<String, Object?>? host) async {
+    DateTime? fileAt;
+    int? fileBytes;
+    var count = 0;
+    if (config.storageRoot.isNotEmpty) {
+      try {
+        final dir = Directory('${config.storageRoot}/pool/db-backups');
+        await for (final e in dir.list()) {
+          if (e is! File || !e.path.contains('.dump')) continue;
+          final stat = await e.stat();
+          count++;
+          if (fileAt == null || stat.modified.isAfter(fileAt)) {
+            fileAt = stat.modified;
+            fileBytes = stat.size;
+          }
+        }
+      } on FileSystemException {
+        // No backups yet, or the pool is offline.
+      }
+    }
+    if (host == null && fileAt == null) return null;
+    return {
+      ...?host,
+      'file_at': fileAt?.toUtc().toIso8601String(),
+      'file_bytes': fileBytes,
+      'files': count,
     };
   }
 
   /// GET /server/health[?host_id=] — latest sample plus a 24 h series.
   Future<Response> health(Request req, AuthUser user) async {
-    await resolveHousehold(auth, user, null);
+    final hid = await resolveHousehold(auth, user, null);
     final hostId = req.url.queryParameters['host_id'];
     final host = await db.queryOne('''
       SELECT h.id, h.name, h.hostname, h.agent_last_seen_at FROM server_hosts h
@@ -146,12 +207,29 @@ class HostHealthHandler {
     final series = await db.query('''
       SELECT date_bin('15 minutes', ts, TIMESTAMPTZ '2000-01-01') AS b,
              avg(cpu_pct)::float8 AS cpu, avg(temp_c)::float8 AS temp,
-             avg(load1)::float8 AS load, avg(mem_used_bytes)::float8 AS mem
+             avg(load1)::float8 AS load, avg(mem_used_bytes)::float8 AS mem,
+             avg((extra->>'net_rx_bps')::float8 + (extra->>'net_tx_bps')::float8) AS net,
+             avg((extra->>'power_w')::float8) AS power
       FROM host_samples WHERE host_id=@h::uuid AND resolution='raw' AND ts > now() - interval '24 hours'
       GROUP BY b ORDER BY b
     ''', {'h': id});
     final now = DateTime.now().toUtc();
+    final status = latest == null
+        ? null
+        : _jsonMap((_jsonMap(latest['extra']) ?? const <String, Object?>{})['status']);
+    final devices = await db.queryOne(
+        'SELECT count(*) AS n FROM devices WHERE household_id=@h::uuid AND revoked_at IS NULL',
+        {'h': hid});
     return jsonOk({
+      // What the host status script reports; null until it is installed.
+      'drives': _jsonList(status?['drives']),
+      'backup': await _backup(_jsonMap(status?['backup'])),
+      'remote': {
+        ...?_jsonMap(status?['remote']),
+        'tailnet_url': config.serverTailnetHost.isEmpty ? null : 'https://${config.serverTailnetHost}',
+        'lan_url': config.serverLanUrl.isEmpty ? null : config.serverLanUrl,
+        'paired_devices': asInt(devices?['n']) ?? 0,
+      },
       'host': {
         'id': id,
         'name': host['name'],
@@ -167,6 +245,8 @@ class HostHealthHandler {
             'temp_c': asDouble(s['temp']),
             'load1': asDouble(s['load']),
             'mem_used_bytes': asDouble(s['mem'])?.round(),
+            'net_bps': asDouble(s['net']),
+            'power_w': asDouble(s['power']),
           }
       ],
     });
@@ -178,16 +258,24 @@ class HostHealthHandler {
 Future<void> rollupHostSamples(Db db) async {
   await db.query('''
     INSERT INTO host_samples(host_id, resolution, ts, cpu_pct, mem_used_bytes, mem_total_bytes,
-      load1, load5, load15, temp_c, battery, disks, net_rx_bytes, net_tx_bytes)
+      load1, load5, load15, temp_c, battery, disks, net_rx_bytes, net_tx_bytes, extra)
     SELECT host_id, 'hour', date_trunc('hour', ts), avg(cpu_pct), avg(mem_used_bytes)::bigint,
            max(mem_total_bytes), avg(load1), avg(load5), avg(load15), avg(temp_c),
            (array_agg(battery ORDER BY ts DESC))[1], (array_agg(disks ORDER BY ts DESC))[1],
-           max(net_rx_bytes), max(net_tx_bytes)
+           max(net_rx_bytes), max(net_tx_bytes), (array_agg(extra ORDER BY ts DESC))[1]
     FROM host_samples
     WHERE resolution='raw' AND ts < date_trunc('hour', now())
     GROUP BY host_id, date_trunc('hour', ts)
     ON CONFLICT (host_id, resolution, ts) DO NOTHING
   ''');
-  await db.query("DELETE FROM host_samples WHERE resolution='raw' AND ts < now() - interval '7 days'");
+  // Only the last 24 h of raw samples are ever shown.
+  await db.query("DELETE FROM host_samples WHERE resolution='raw' AND ts < now() - interval '2 days'");
   await db.query("DELETE FROM host_samples WHERE resolution='hour' AND ts < now() - interval '2 years'");
+  // Thin old counters to one an hour. Totals are differences between points,
+  // so they are unchanged.
+  await db.query('''
+    DELETE FROM usage_counters c WHERE c.ts < now() - interval '2 days' AND EXISTS (
+      SELECT 1 FROM usage_counters n WHERE n.metric_id = c.metric_id AND n.ts > c.ts
+        AND date_trunc('hour', n.ts) = date_trunc('hour', c.ts))
+  ''');
 }

@@ -4,7 +4,7 @@ import 'docker_client.dart';
 import 'helpers.dart';
 
 /// Polls Docker (via socket-proxy) into server_hosts/server_services and
-/// raises server reminders (task 2.5). Runs in-process on a 30s timer from
+/// raises server reminders (task 2.5). Runs in-process on a 15s timer from
 /// bin/server.dart; [pollOnce] is also the integration-test entry point.
 class ServerPoller {
   final Db db;

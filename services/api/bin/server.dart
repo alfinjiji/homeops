@@ -62,7 +62,7 @@ Future<void> main(List<String> args) async {
   unawaited(tick());
   Timer.periodic(const Duration(minutes: 1), (_) => unawaited(tick()));
 
-  // Phase 2: Docker snapshot poller (30s) via docker-socket-proxy.
+  // Phase 2: Docker snapshot poller (15s) via docker-socket-proxy.
   // Disabled when DOCKER_API_URL is empty or 'none' (e.g. in tests).
   if (config.dockerApiUrl.isNotEmpty && config.dockerApiUrl != 'none') {
     final poller = ServerPoller(
@@ -76,7 +76,7 @@ Future<void> main(List<String> args) async {
     }
 
     unawaited(poll());
-    Timer.periodic(const Duration(seconds: 30), (_) => unawaited(poll()));
+    Timer.periodic(const Duration(seconds: 15), (_) => unawaited(poll()));
   }
 
   // Phases 5-6 housekeeping: plug energy readings (60 s), sample roll-up and

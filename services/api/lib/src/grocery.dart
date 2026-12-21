@@ -716,12 +716,7 @@ class GroceryHandler {
       FROM grocery_items WHERE household_id=@h AND archived_at IS NULL
       ORDER BY location, name
     ''', {'h': hid});
-    String esc(Object? v) {
-      final s = '${v ?? ''}';
-      return s.contains(',') || s.contains('"')
-          ? '"${s.replaceAll('"', '""')}"'
-          : s;
-    }
+    const esc = csvCell;
 
     final buf = StringBuffer(
         'name,location,unit,quantity,low_stock_threshold,expiry_date\n');

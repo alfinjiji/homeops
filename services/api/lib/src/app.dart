@@ -16,6 +16,7 @@ import 'devices.dart';
 import 'host_health.dart';
 import 'media.dart';
 import 'notes_reminders.dart';
+import 'security.dart';
 import 'usage.dart';
 import 'server_handler.dart';
 import 'storage.dart';
@@ -66,21 +67,22 @@ class HomeOpsApp {
   }
 
   AuthService get _auth => bills.auth;
+  final _inviteLimiter = RateLimiter(maxAttempts: 10);
 
   Future<Response> call(Request req) async {
     try {
       final res = await _dispatch(req);
-      return _cors(res);
+      return _secure(res);
     } on ApiException catch (e) {
-      return _cors(problem(e));
+      return _secure(problem(e));
     } on ServerException catch (e, st) {
       final mapped = _fromDatabase(e);
-      if (mapped != null) return _cors(problem(mapped));
+      if (mapped != null) return _secure(problem(mapped));
       stderr.writeln('database error: $e\n$st');
-      return _cors(problem(ApiException.internal('internal error')));
+      return _secure(problem(ApiException.internal('internal error')));
     } catch (e, st) {
       stderr.writeln('unhandled: $e\n$st');
-      return _cors(problem(ApiException.internal('internal error')));
+      return _secure(problem(ApiException.internal('internal error')));
     }
   }
 
@@ -95,10 +97,11 @@ class HomeOpsApp {
     return null;
   }
 
-  Response _cors(Response r) => r.change(headers: {
-        'access-control-allow-origin': '*',
-        'access-control-allow-headers': 'authorization,content-type,upload-offset,range',
-        'access-control-allow-methods': 'GET,POST,PATCH,DELETE,OPTIONS',
+  /// No CORS headers: the apps are native or served from this same origin, so
+  /// no other website has a reason to call the API from a browser.
+  Response _secure(Response r) => r.change(headers: {
+        'x-content-type-options': 'nosniff',
+        if (!r.headers.containsKey('cache-control')) 'cache-control': 'no-store',
       });
 
   Future<AuthUser> _requireAuth(Request req) async {
@@ -115,8 +118,6 @@ class HomeOpsApp {
     final seg = req.url.pathSegments;
     final m = req.method;
 
-    if (m == 'OPTIONS') return Response(204);
-
     // ---- public ----
     if (seg.length == 1 && seg[0] == 'health' && m == 'GET') {
       try {
@@ -130,7 +131,7 @@ class HomeOpsApp {
 
     if (seg.length == 2 && seg[0] == 'auth' && seg[1] == 'login' && m == 'POST') {
       final b = await readJsonBody(req);
-      final ip = req.headers['x-forwarded-for'] ?? 'local';
+      final ip = clientIp(req);
       final res = await _auth.login(
         reqString(b, 'email'),
         reqString(b, 'password'),
@@ -151,6 +152,10 @@ class HomeOpsApp {
       return jsonOk({'ok': true});
     }
     if (seg.length == 2 && seg[0] == 'invites' && seg[1] == 'accept' && m == 'POST') {
+      // Hashing a password is deliberately slow; do not let it be spammed.
+      if (!_inviteLimiter.allow(clientIp(req), DateTime.now().toUtc())) {
+        throw ApiException.tooManyRequests();
+      }
       final b = await readJsonBody(req);
       final res = await _auth.acceptInvite(
         reqString(b, 'code'),
@@ -202,6 +207,12 @@ class HomeOpsApp {
         }
         if (seg.length == 3 && seg[2] == 'occurrences' && m == 'GET') {
           return bills.occurrences(req, user, seg[1]);
+        }
+        if (seg.length == 3 && seg[2] == 'payments' && m == 'POST') {
+          return bills.recordPayment(req, user, seg[1]);
+        }
+        if (seg.length == 5 && seg[2] == 'occurrences' && seg[4] == 'payment' && m == 'DELETE') {
+          return bills.removePayment(req, user, seg[1], seg[3]);
         }
         if (seg.length == 5 && seg[2] == 'occurrences' && seg[4] == 'pay' && m == 'POST') {
           return bills.pay(req, user, seg[1], seg[3]);

@@ -109,5 +109,6 @@ Map<String, Object?> occurrenceJson(Map<String, Object?> r, DateTime today) {
     'reference': r['reference'],
     'paid_by': r['paid_by']?.toString(),
     'note': r['note'],
+    'units': asDouble(r['units']),
   };
 }
