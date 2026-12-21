@@ -58,6 +58,13 @@ services:
     volumes:
       - receipts:/data/receipts
       - ${MEDIA_HOST_DIR:-media}:/data/media
+      # Server → System and Tasks: reports written by infra/host (optional; the
+      # folders are empty until install.sh has run).
+      - /var/lib/homeops:/host/homeops:ro
+      - /var/lib/homeops/requests:/host/homeops-requests
+    group_add:
+      # The host group that may read the reports (see infra/host/install.sh).
+      - "${HOMEOPS_GID:-7420}"
     depends_on:
       db:
         condition: service_healthy

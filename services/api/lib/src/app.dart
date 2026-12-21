@@ -20,6 +20,7 @@ import 'security.dart';
 import 'usage.dart';
 import 'server_handler.dart';
 import 'storage.dart';
+import 'system.dart';
 
 const String apiVersion = '0.1.0';
 
@@ -39,8 +40,14 @@ class HomeOpsApp {
   final HostHealthHandler hostHealth;
   final UsageHandler usage;
   final StorageHandler storage;
+  final SystemHandler system;
 
-  HomeOpsApp(this.config, this.db,
+  HomeOpsApp(Config config, Db db,
+      {DockerClient? dockerClient, TailscaleClient? tailscale, DfRunner? df})
+      : this._(config, db, ProcessStore(),
+            dockerClient: dockerClient, tailscale: tailscale, df: df);
+
+  HomeOpsApp._(this.config, this.db, ProcessStore processes,
       {DockerClient? dockerClient, TailscaleClient? tailscale, DfRunner? df})
       : auth = AuthService(db, config),
         bills = BillsHandler(db, config, AuthService(db, config)),
@@ -56,7 +63,8 @@ class HomeOpsApp {
         devices = DevicesHandler(db, config, AuthService(db, config),
             tailscale ?? _tailscaleFromConfig(config)),
         media = MediaHandler(db, config, AuthService(db, config)),
-        hostHealth = HostHealthHandler(db, config, AuthService(db, config)),
+        hostHealth = HostHealthHandler(db, config, AuthService(db, config), processes),
+        system = SystemHandler(db, config, AuthService(db, config), processes),
         usage = UsageHandler(db, AuthService(db, config)),
         storage = StorageHandler(db, config, AuthService(db, config), df: df);
 
@@ -324,6 +332,12 @@ class HomeOpsApp {
         }
         if (seg.length == 2 && seg[1] == 'health' && m == 'GET') {
           return hostHealth.health(req, user);
+        }
+        if (seg.length == 2 && seg[1] == 'system' && m == 'GET') {
+          return system.system(req, user);
+        }
+        if (seg.length == 2 && seg[1] == 'tasks' && m == 'GET') {
+          return system.tasks(req, user);
         }
         break;
       case 'devices':
