@@ -28,6 +28,12 @@ final _sha256Re = RegExp(r'^[0-9a-f]{64}$');
 String mediaVisibleSql(String alias, String meParam) =>
     "($alias.visibility = 'shared' OR $alias.owner_id = @$meParam::uuid)";
 
+/// Photo and video types. SVG is excluded: it is a document that can run
+/// scripts, not a photo.
+bool isBackupMime(String mime) => RegExp(
+        r'^(image/(jpeg|png|gif|webp|heic|heif|avif|bmp|tiff|x-adobe-dng|x-canon-cr2|x-canon-cr3|x-nikon-nef|x-sony-arw)|video/[a-z0-9.+-]+)$')
+    .hasMatch(mime);
+
 String _safeName(String name) {
   final cleaned = name.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
   final trimmed = cleaned.length > 100 ? cleaned.substring(cleaned.length - 100) : cleaned;
@@ -79,7 +85,7 @@ class MediaHandler {
     }
     final filename = reqString(b, 'filename');
     final mime = reqString(b, 'mime').toLowerCase();
-    if (!mime.startsWith('image/') && !mime.startsWith('video/')) {
+    if (!isBackupMime(mime)) {
       throw ApiException.unprocessable('only photos and videos can be backed up', {'mime': 'unsupported'});
     }
     final taken = DateTime.tryParse(reqString(b, 'taken_at'))?.toUtc();
@@ -96,7 +102,13 @@ class MediaHandler {
             true
         ? 'private'
         : 'shared';
-    final deviceId = optString(b, 'device_id');
+    var deviceId = optString(b, 'device_id');
+    if (deviceId != null &&
+        await db.queryOne('SELECT 1 AS x FROM devices WHERE id=@d::uuid AND user_id=@u::uuid',
+                {'d': deviceId, 'u': user.id}) ==
+            null) {
+      deviceId = null; // not this person's device
+    }
 
     final existing = await db.queryOne('''
       SELECT id, storage_path, size_bytes FROM media_items
@@ -451,8 +463,11 @@ class MediaHandler {
     final f = File(m['storage_path'] as String);
     if (!await f.exists()) throw ApiException.notFound('file is missing on the server');
     final total = await f.length();
+    final mime = m['mime'] as String;
     final headers = {
-      'content-type': m['mime'] as String,
+      // Older rows may hold a type that is no longer accepted.
+      'content-type': isBackupMime(mime) ? mime : 'application/octet-stream',
+      'content-security-policy': "default-src 'none'; sandbox",
       'accept-ranges': 'bytes',
       'cache-control': 'private, max-age=86400',
       'content-disposition': 'inline; filename="${_safeName(m['filename'] as String)}"',

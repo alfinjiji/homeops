@@ -1,11 +1,12 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 
 import '../src/api_client.dart';
 import '../src/format.dart';
 import '../src/models.dart';
 import '../src/theme.dart';
 import '../src/widgets.dart';
+import 'bill_forms.dart';
+import 'bill_trend.dart';
 import 'receipts_section.dart';
 
 class BillsScreen extends StatefulWidget {
@@ -204,206 +205,9 @@ class _BillsScreenState extends State<BillsScreen> {
       context: context,
       barrierDismissible: false,
       builder: (_) =>
-          _BillFormDialog(onSubmit: (form) => widget.api.createBill(form)),
+          BillFormDialog(onSubmit: (form) => widget.api.createBill(form)),
     );
     if (ok == true && mounted) _reload();
-  }
-}
-
-class _BillFormDialog extends StatefulWidget {
-  final Future<void> Function(Map<String, Object?> form) onSubmit;
-  const _BillFormDialog({required this.onSubmit});
-  @override
-  State<_BillFormDialog> createState() => _BillFormDialogState();
-}
-
-class _BillFormDialogState extends State<_BillFormDialog> {
-  final _form = GlobalKey<FormState>();
-  String _name = '';
-  String _provider = '';
-  String _amount = '';
-  int _interval = 1;
-  int _anchor = 14;
-  bool _busy = false;
-  String? _error;
-  final _leads = {7: true, 1: true, 0: true};
-
-  Future<void> _submit() async {
-    if (!_form.currentState!.validate()) return;
-    _form.currentState!.save();
-    final amount = double.tryParse(_amount);
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      await widget.onSubmit(<String, Object?>{
-        'name': _name,
-        if (_provider.isNotEmpty) 'provider': _provider,
-        'interval_months': _interval,
-        'anchor_day': _anchor,
-        // No currency key: the server applies the household default.
-        if (amount != null && amount > 0)
-          'expected_amount_cents': (amount * 100).round(),
-        'reminder_lead_days': _leads.entries
-            .where((e) => e.value)
-            .map((e) => e.key)
-            .toList(),
-      });
-      if (mounted) Navigator.pop(context, true);
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _error = friendlyError(e);
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Add bill'),
-      content: DialogBody(
-        child: Form(
-          key: _form,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.only(top: 6),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextFormField(
-                  decoration: const InputDecoration(
-                    labelText: 'Name (e.g. Electricity)',
-                  ),
-                  validator: (v) =>
-                      (v == null || v.trim().isEmpty) ? 'Required' : null,
-                  onSaved: (v) => _name = v!.trim(),
-                ),
-                const SizedBox(height: 14),
-                TextFormField(
-                  decoration: const InputDecoration(
-                    labelText: 'Provider (optional)',
-                  ),
-                  onSaved: (v) => _provider = v?.trim() ?? '',
-                ),
-                const SizedBox(height: 14),
-                TextFormField(
-                  decoration: const InputDecoration(
-                    labelText: 'Expected amount (optional)',
-                    helperText: 'Leave empty if it varies each month',
-                  ),
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  inputFormatters: [
-                    FilteringTextInputFormatter.allow(RegExp(r'[\d.]')),
-                  ],
-                  validator: (v) {
-                    final t = (v ?? '').trim();
-                    if (t.isEmpty) return null;
-                    final d = double.tryParse(t);
-                    return (d == null || d < 0) ? 'Enter a valid amount' : null;
-                  },
-                  onSaved: (v) => _amount = v ?? '',
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Expanded(
-                      child: DropdownButtonFormField<int>(
-                        isExpanded: true,
-                        initialValue: _interval,
-                        decoration: const InputDecoration(labelText: 'Every'),
-                        items: const [
-                          DropdownMenuItem(value: 1, child: Text('1 month')),
-                          DropdownMenuItem(value: 3, child: Text('3 months')),
-                          DropdownMenuItem(value: 6, child: Text('6 months')),
-                          DropdownMenuItem(value: 12, child: Text('12 months')),
-                        ],
-                        onChanged: (v) => setState(() => _interval = v ?? 1),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: DropdownButtonFormField<int>(
-                        isExpanded: true,
-                        initialValue: _anchor,
-                        decoration: const InputDecoration(labelText: 'Due day'),
-                        items: List.generate(
-                          28,
-                          (i) => DropdownMenuItem(
-                            value: i + 1,
-                            child: Text('${i + 1}'),
-                          ),
-                        ),
-                        onChanged: (v) => setState(() => _anchor = v ?? 14),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Icon(
-                      Icons.info_outline,
-                      size: 16,
-                      color: context.colors.muted,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        'Currency comes from your household settings.',
-                        style: context.caption,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                const Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'Remind me before the due date',
-                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Wrap(
-                    spacing: 8,
-                    children: _leads.keys.map((d) {
-                      return FilterChip(
-                        label: Text(
-                          d == 0 ? 'On the day' : '$d day${d == 1 ? '' : 's'}',
-                        ),
-                        selected: _leads[d]!,
-                        onSelected: (v) => setState(() => _leads[d] = v),
-                      );
-                    }).toList(),
-                  ),
-                ),
-                if (_error != null) ...[
-                  const SizedBox(height: 14),
-                  InlineError(_error!),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: _busy ? null : () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: _busy ? null : _submit,
-          child: _busy ? const BusyIndicator() : const Text('Add bill'),
-        ),
-      ],
-    );
   }
 }
 
@@ -425,6 +229,11 @@ class BillDetailScreen extends StatefulWidget {
 class _BillDetailScreenState extends State<BillDetailScreen> {
   late Future<Bill> _future;
 
+  /// Bumped after a change so the trend and attachments are fetched again.
+  int _version = 0;
+
+  bool get _isAdmin => widget.api.userRole == 'admin';
+
   @override
   void initState() {
     super.initState();
@@ -433,6 +242,7 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
 
   void _reload() {
     setState(() {
+      _version++;
       _future = widget.api.getBill(widget.billId);
     });
   }
@@ -482,6 +292,19 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
                     : 'Every ${bill.intervalMonths} months',
                 'due on day ${bill.anchorDay}',
               ].join(' · '),
+              actions: [
+                IconButton.outlined(
+                  tooltip: 'Edit bill',
+                  onPressed: () => _edit(bill),
+                  icon: const Icon(Icons.edit_outlined),
+                ),
+                if (_isAdmin)
+                  IconButton.outlined(
+                    tooltip: 'Delete bill',
+                    onPressed: () => _delete(bill),
+                    icon: const Icon(Icons.delete_outline),
+                  ),
+              ],
             ),
             const SizedBox(height: 16),
             Card(
@@ -527,18 +350,26 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
                         'Due ${formatDate(next.dueDate)}',
                         style: TextStyle(color: colors.muted),
                       ),
-                      const SizedBox(height: 16),
-                      FilledButton.icon(
-                        onPressed: () => _markPaid(bill, next),
-                        icon: const Icon(Icons.check, size: 18),
-                        label: const Text('Mark as paid'),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'You can record the actual amount you paid.',
-                        style: context.caption,
-                      ),
                     ],
+                    const SizedBox(height: 16),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        if (next != null)
+                          FilledButton.icon(
+                            onPressed: () => _pay(bill, next),
+                            icon: const Icon(Icons.check, size: 18),
+                            label: const Text('Mark as paid'),
+                          ),
+                        OutlinedButton.icon(
+                          key: const ValueKey('record-payment'),
+                          onPressed: () => _pay(bill, null),
+                          icon: const Icon(Icons.history, size: 18),
+                          label: const Text('Record a past payment'),
+                        ),
+                      ],
+                    ),
                   ],
                 ),
               ),
@@ -570,13 +401,16 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
                 ],
               ),
             ),
-            _SpendingTrend(
+            BillTrend(
+              key: ValueKey('trend-$_version'),
               api: widget.api,
               billId: bill.id,
               currency: bill.currency,
+              unit: bill.unit,
             ),
             if (latestPaid != null)
               ReceiptsSection(
+                key: ValueKey('receipts-${latestPaid.id}-$_version'),
                 api: widget.api,
                 billId: bill.id,
                 occurrenceId: latestPaid.id,
@@ -589,11 +423,17 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
                 children: [
                   for (final o in bill.history)
                     ListTile(
+                      onTap: o.paidCents == null ? null : () => _payment(bill, o),
                       title: Text(formatDate(o.dueDate)),
                       subtitle: Text(
                         o.paidAt == null
                             ? 'Not paid yet'
-                            : 'Paid ${formatDate(o.paidAt)}${o.paymentMethod != null ? ' · ${o.paymentMethod}' : ''}${o.reference != null ? ' · ${o.reference}' : ''}',
+                            : [
+                                'Paid ${formatDate(o.paidAt)}',
+                                if (o.units != null) '${formatQty(o.units!)} ${bill.unit ?? 'units'}',
+                                if (o.paymentMethod != null) o.paymentMethod!,
+                                if (o.reference != null) o.reference!,
+                              ].join(' · '),
                       ),
                       trailing: o.paidCents == null
                           ? StatusPill(
@@ -657,305 +497,92 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
     return words.isEmpty ? words : words[0].toUpperCase() + words.substring(1);
   }
 
-  Future<void> _markPaid(Bill bill, Occurrence next) async {
-    final ok = await showAppModal<bool>(
+  Future<void> _pay(Bill bill, Occurrence? next) async {
+    final ok = await showPaymentSheet(
       context,
-      (_) => _MarkPaidSheet(
-        bill: bill,
+      PaymentSheet(
+        api: widget.api,
+        billId: bill.id,
+        billName: bill.name,
+        currency: bill.currency,
+        unit: bill.unit,
         occurrence: next,
-        onPay: (body) => widget.api.payOccurrence(bill.id, next.id, body),
+        expectedCents: bill.expectedCents,
       ),
     );
-    if (ok == true && mounted) {
+    if (ok && mounted) {
       _reload();
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Payment recorded')));
+      showSnack(context, 'Payment recorded');
     }
   }
-}
 
-class _MarkPaidSheet extends StatefulWidget {
-  final Bill bill;
-  final Occurrence occurrence;
-  final Future<void> Function(Map<String, Object?> body) onPay;
-  const _MarkPaidSheet({
-    required this.bill,
-    required this.occurrence,
-    required this.onPay,
-  });
+  Future<void> _edit(Bill bill) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => BillFormDialog(
+          bill: bill, onSubmit: (form) => widget.api.patchBill(bill.id, form)),
+    );
+    if (ok == true && mounted) _reload();
+  }
 
-  @override
-  State<_MarkPaidSheet> createState() => _MarkPaidSheetState();
-}
-
-class _MarkPaidSheetState extends State<_MarkPaidSheet> {
-  late final TextEditingController _amount;
-  late final TextEditingController _ref;
-  DateTime _date = DateTime.now();
-  String _method = 'UPI';
-  bool _busy = false;
-  String? _error;
-
-  Future<void> _submit() async {
-    final amount = double.tryParse(_amount.text.trim());
-    if (amount == null || amount <= 0) {
-      setState(() => _error = 'Enter a valid amount');
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
+  Future<void> _delete(Bill bill) async {
+    final ok = await confirmDialog(
+      context,
+      title: 'Delete ${bill.name}?',
+      message: 'It disappears from your bills and reminders stop. The payment history is kept on the server.',
+      actionLabel: 'Delete',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
     try {
-      await widget.onPay(<String, Object?>{
-        'paid_amount_cents': (amount * 100).round(),
-        'paid_at': isoDate(_date),
-        'payment_method': _method,
-        if (_ref.text.trim().isNotEmpty) 'reference': _ref.text.trim(),
-      });
-      if (mounted) Navigator.pop(context, true);
+      await widget.api.archiveBill(bill.id);
+      if (mounted) widget.onBack();
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _error = friendlyError(e);
-        });
-      }
+      if (mounted) showSnack(context, friendlyError(e));
     }
   }
 
-  @override
-  void initState() {
-    super.initState();
-    // After a part payment only the remainder is owed.
-    final expected =
-        widget.occurrence.expectedCents ?? widget.bill.expectedCents;
-    final paid = widget.occurrence.paidCents ?? 0;
-    final cents = expected == null
-        ? null
-        : (expected > paid ? expected - paid : 0);
-    _amount = TextEditingController(
-      text: cents == null ? '' : (cents / 100).toStringAsFixed(2),
-    );
-    _ref = TextEditingController();
-  }
-
-  @override
-  void dispose() {
-    _amount.dispose();
-    _ref.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return ModalBody(
-      title: 'Mark ${widget.bill.name} as paid',
-      subtitle: 'Paying less than the expected amount leaves the rest due.',
-      children: [
-        TextField(
-          controller: _amount,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: InputDecoration(
-            labelText: 'Amount paid (${widget.bill.currency})',
+  /// One payment: its attachments, and a way to undo a wrong entry.
+  Future<void> _payment(Bill bill, Occurrence o) async {
+    final removed = await showAppModal<bool>(
+      context,
+      (ctx) => ModalBody(
+        title: formatMoney(o.paidCents, bill.currency),
+        subtitle: 'Paid ${formatDate(o.paidAt)} · due ${formatDate(o.dueDate)}',
+        children: [
+          ReceiptsSection(api: widget.api, billId: bill.id, occurrenceId: o.id),
+          const SizedBox(height: 20),
+          TextButton.icon(
+            style: TextButton.styleFrom(foregroundColor: Theme.of(ctx).colorScheme.error),
+            icon: const Icon(Icons.undo, size: 18),
+            label: const Text('Remove this payment'),
+            onPressed: () async {
+              final sure = await confirmDialog(
+                ctx,
+                title: 'Remove this payment?',
+                message: 'Use this for an entry made by mistake.',
+                actionLabel: 'Remove',
+                destructive: true,
+              );
+              if (!sure) return;
+              try {
+                await widget.api.removePayment(bill.id, o.id);
+                if (ctx.mounted) Navigator.pop(ctx, true);
+              } catch (e) {
+                if (ctx.mounted) {
+                  Navigator.pop(ctx);
+                  if (mounted) showSnack(context, friendlyError(e));
+                }
+              }
+            },
           ),
-        ),
-        const SizedBox(height: 14),
-        PickerField(
-          label: 'Paid date',
-          value: formatDate(_date),
-          onTap: () async {
-            final picked = await showDatePicker(
-              context: context,
-              initialDate: _date,
-              firstDate: DateTime(2000),
-              lastDate: DateTime.now().add(const Duration(days: 365)),
-            );
-            if (picked != null) setState(() => _date = picked);
-          },
-        ),
-        const SizedBox(height: 14),
-        DropdownButtonFormField<String>(
-          isExpanded: true,
-          initialValue: _method,
-          decoration: const InputDecoration(labelText: 'Method'),
-          items: const [
-            'UPI',
-            'Card',
-            'Bank transfer',
-            'Cash',
-            'Other',
-          ].map((m) => DropdownMenuItem(value: m, child: Text(m))).toList(),
-          onChanged: (v) => setState(() => _method = v ?? 'UPI'),
-        ),
-        const SizedBox(height: 14),
-        TextField(
-          controller: _ref,
-          decoration: const InputDecoration(labelText: 'Reference (optional)'),
-        ),
-        if (_error != null) ...[
-          const SizedBox(height: 14),
-          InlineError(_error!),
         ],
-        const SizedBox(height: 20),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton(
-                onPressed: _busy ? null : () => Navigator.pop(context),
-                child: const Text('Cancel'),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: FilledButton(
-                onPressed: _busy ? null : _submit,
-                child: _busy
-                    ? const BusyIndicator()
-                    : const Text('Confirm payment'),
-              ),
-            ),
-          ],
-        ),
-      ],
+      ),
     );
+    if (removed == true && mounted) _reload();
   }
 }
 
 /// Last-12-months spend bars for one bill (task 3.3). Hides itself when
 /// there is no data or the request fails (offline detail still works).
-class _SpendingTrend extends StatefulWidget {
-  final ApiClient api;
-  final String billId;
-  final String currency;
-  const _SpendingTrend({
-    required this.api,
-    required this.billId,
-    required this.currency,
-  });
-
-  @override
-  State<_SpendingTrend> createState() => _SpendingTrendState();
-}
-
-class _SpendingTrendState extends State<_SpendingTrend> {
-  late Future<List<TrendPoint>> _future;
-
-  @override
-  void initState() {
-    super.initState();
-    _future = widget.api.getBillTrends(billId: widget.billId, months: 12);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return FutureBuilder<List<TrendPoint>>(
-      future: _future,
-      builder: (context, snap) {
-        final points = snap.data;
-        if (points == null || points.every((p) => p.totalCents == 0)) {
-          return const SizedBox.shrink();
-        }
-        final maxCents = points
-            .map((p) => p.totalCents)
-            .reduce((a, b) => a > b ? a : b);
-        final total = points.fold<int>(0, (a, p) => a + p.totalCents);
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const SectionLabel('Spending trend'),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      'Last 12 months: ${formatMoney(total, widget.currency)}',
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      height: 110,
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          for (final p in points)
-                            Expanded(
-                              child: Semantics(
-                                label:
-                                    '${p.month}: ${formatMoney(p.totalCents, widget.currency)}',
-                                child: Tooltip(
-                                  message: formatMoney(
-                                    p.totalCents,
-                                    widget.currency,
-                                  ),
-                                  child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.end,
-                                    children: [
-                                      Container(
-                                        width: 36,
-                                        height: maxCents == 0
-                                            ? 4
-                                            : 4 +
-                                                  (76 *
-                                                      (p.totalCents /
-                                                          maxCents)),
-                                        margin: const EdgeInsets.symmetric(
-                                          horizontal: 3,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: kLink,
-                                          borderRadius: BorderRadius.circular(
-                                            4,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        _monthLabel(p.month),
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          color: context.colors.muted,
-                                        ),
-                                        maxLines: 1,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  String _monthLabel(String yyyyMm) {
-    final parts = yyyyMm.split('-');
-    if (parts.length != 2) return yyyyMm;
-    final m = int.tryParse(parts[1]) ?? 1;
-    const names = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
-    return (m >= 1 && m <= 12) ? names[m - 1] : yyyyMm;
-  }
-}

@@ -166,12 +166,17 @@ household settings, bill deletion, and server-panel actions.
 
 ## 7. Optional configuration
 
+- **After the first login:** delete `BOOTSTRAP_ADMIN_PASSWORD` from
+  `infra/.env` (it is only used while no users exist), and keep the file
+  private with `chmod 600 infra/.env`.
+- **Web app, drive health and power:** see
+  [web-app.md](runbooks/web-app.md).
 - **Telegram reminders:** create a bot via Telegram's @BotFather, put its
   token in `TELEGRAM_BOT_TOKEN` in `infra/.env`, recreate the API
   (`docker compose up -d api`). Then each user: **Settings → Telegram → Link**,
   and sends the 6-digit code (`/link 123456`, valid 10 min) to the bot.
 - **Server-panel actions:** set `DOCKER_ALLOW_LIST` in `.env`
-  (e.g. `infra` or `infra/api,infra/db` — compose project/service names),
+  (e.g. `jellyfin,nextcloud` or `infra/api` — compose project/service names),
   recreate the API. Empty = read-only snapshots only.
 - **Timezone/currency:** Settings → Household (admin). Bills due dates follow
   the household timezone.

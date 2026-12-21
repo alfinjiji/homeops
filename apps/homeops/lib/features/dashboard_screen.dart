@@ -9,6 +9,7 @@ import '../src/models.dart';
 import '../src/nav.dart';
 import '../src/theme.dart';
 import '../src/widgets.dart';
+import 'bill_forms.dart';
 
 class DashboardScreen extends StatefulWidget {
   final ApiClient api;
@@ -72,7 +73,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         isEmpty: (d) =>
             d.counts.values.every((c) => c == 0) &&
             d.upcomingBills.isEmpty &&
-            d.recentPayments.isEmpty,
+            d.recentPayments.isEmpty &&
+            d.billsOverview.isEmpty,
         empty: EmptyState(
           icon: Icons.check_circle_outline,
           title: 'Nothing needs attention',
@@ -222,7 +224,43 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ],
           ),
         ],
-        if (d.recentPayments.isNotEmpty) ...[
+        SectionLabel(
+          'Bills last paid',
+          trailing: TextButton(
+            onPressed: () => widget.onGo(AppScreen.utilities),
+            child: const Text('Utilities'),
+          ),
+        ),
+        GroupCard(
+          children: [
+            if (d.billsOverview.isEmpty)
+              ListTile(
+                leading: const IconBadge(Icons.bolt_outlined),
+                title: const Text('Track electricity, water and more'),
+                subtitle: const Text('Add a bill and record when you last paid it.'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => widget.onGo(AppScreen.utilities),
+              ),
+            for (final b in d.billsOverview)
+              _row(
+                icon: billIcon(b.category),
+                color: b.lastPaidAt == null ? colors.muted : colors.success,
+                title: b.name,
+                subtitle: b.lastPaidAt == null
+                    ? 'No payment recorded yet'
+                    : [
+                        'Paid ${formatDate(b.lastPaidAt)}',
+                        if (b.lastUnits != null)
+                          '${formatQty(b.lastUnits!)} ${b.unit ?? 'units'}',
+                      ].join(' · '),
+                amount: b.lastPaidAt == null
+                    ? null
+                    : formatMoney(b.lastPaidCents, b.currency),
+                onTap: () => widget.onOpenBill(b.billId),
+              ),
+          ],
+        ),
+        if (d.recentPayments.isNotEmpty && d.billsOverview.isEmpty) ...[
           const SectionLabel('Recent payments'),
           GroupCard(
             children: [

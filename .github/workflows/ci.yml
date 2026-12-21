@@ -52,6 +52,23 @@ jobs:
           dart analyze
           dart test
 
+  # The web app served at /app/, and the host status script.
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host status script tests
+        run: python3 -m unittest discover -s infra/host -v
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Build web
+        working-directory: apps/homeops
+        run: |
+          flutter pub get
+          flutter build web --release --base-href /app/ --no-web-resources-cdn
+
   net-sidecar:
     runs-on: ubuntu-latest
     timeout-minutes: 8

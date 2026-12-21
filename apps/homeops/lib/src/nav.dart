@@ -6,6 +6,7 @@ enum AppScreen {
   dashboard,
   bills,
   billDetail,
+  utilities,
   grocery,
   shopping,
   reminders,
@@ -23,6 +24,7 @@ extension AppScreenInfo on AppScreen {
   String get label => switch (this) {
         AppScreen.dashboard => 'Home',
         AppScreen.bills || AppScreen.billDetail => 'Bills',
+        AppScreen.utilities => 'Utilities',
         AppScreen.grocery => 'Grocery',
         AppScreen.shopping => 'Shopping',
         AppScreen.reminders => 'Reminders',
@@ -38,6 +40,7 @@ extension AppScreenInfo on AppScreen {
   IconData get icon => switch (this) {
         AppScreen.dashboard => Icons.home_outlined,
         AppScreen.bills || AppScreen.billDetail => Icons.receipt_long_outlined,
+        AppScreen.utilities => Icons.bolt_outlined,
         AppScreen.grocery => Icons.kitchen_outlined,
         AppScreen.shopping => Icons.shopping_cart_outlined,
         AppScreen.reminders => Icons.notifications_outlined,

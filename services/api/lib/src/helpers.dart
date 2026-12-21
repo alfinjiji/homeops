@@ -12,20 +12,33 @@ Response jsonOk(Object? body, {int status = 200}) => Response(
       body: jsonEncode(body),
     );
 
+/// One CSV field. A leading =, +, - or @ would run as a formula when the file
+/// is opened in a spreadsheet, so such text is prefixed with a quote mark.
+String csvCell(Object? v) {
+  var s = '${v ?? ''}';
+  if (s.startsWith(RegExp(r'[=+\-@\t\r]'))) s = "'$s";
+  return s.contains(RegExp(r'[,"\r\n]')) ? '"${s.replaceAll('"', '""')}"' : s;
+}
+
+/// The caller's address as Caddy saw it. Caddy replaces any value the client
+/// sends, and the API port is not published, so it cannot be forged.
+String clientIp(Request req) =>
+    (req.headers['x-forwarded-for'] ?? 'local').split(',').last.trim();
+
 Response problem(ApiException e) => Response(
       e.status,
       headers: {'content-type': 'application/json'},
       body: e.encode(),
     );
 
-/// Largest accepted request body: a 2 MB receipt grows by a third as base64.
+/// Largest accepted request body, apart from receipt uploads.
 const maxBodyBytes = 4 * 1024 * 1024;
 
-Future<Map<String, Object?>> readJsonBody(Request req) async {
+Future<Map<String, Object?>> readJsonBody(Request req, {int maxBytes = maxBodyBytes}) async {
   final bytes = <int>[];
   await for (final chunk in req.read()) {
     bytes.addAll(chunk);
-    if (bytes.length > maxBodyBytes) {
+    if (bytes.length > maxBytes) {
       throw const ApiException(413, 'too_large', 'request body is too large');
     }
   }

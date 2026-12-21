@@ -34,7 +34,21 @@ Backups: see [`docs/runbooks/backup-restore.md`](docs/runbooks/backup-restore.md
 
 ### Optional: away-from-home access, media backup, host health
 
-Phone and desktop apps can back up photos/videos to the server (shared household gallery, per-account private items), reach the server away from home through an embedded Tailscale node, and show server health and month-wise usage (CPU, memory, temperature, load, battery health, real kWh from a smart plug). See [`docs/runbooks/anywhere-access.md`](docs/runbooks/anywhere-access.md) for setup and current platform limits (`--profile anywhere`, `--profile health`).
+Phone and desktop apps can back up photos/videos to the server (shared household gallery, per-account private items), reach the server away from home through an embedded Tailscale node, and show live server health and month-wise usage (processor, memory, temperature, network, drives, battery, power draw). See [`docs/runbooks/anywhere-access.md`](docs/runbooks/anywhere-access.md) for setup and current platform limits (`--profile anywhere`, `--profile health`).
+
+### Optional: web app, drive health and power
+
+`./infra/web/fetch-web.sh` installs the browser version of the app at `/app/` (add it to an iPhone Home Screen), and `sudo ./infra/host/install.sh` adds drive health, power and backup status to **Server → Health**. See [`docs/runbooks/web-app.md`](docs/runbooks/web-app.md).
+
+### Upgrading the server
+
+```bash
+git pull && cd infra && docker compose up -d --build
+./web/fetch-web.sh                 # if you use the web app
+sudo ./host/install.sh             # if you use the status script and it changed
+```
+
+Database changes apply when the API starts. Take a backup first.
 
 ### Optional: external storage
 

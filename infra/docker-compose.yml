@@ -78,6 +78,8 @@ services:
       - "${HOST_BIND:-0.0.0.0}:${HTTP_PORT:-8080}:8080"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # The web app (/app/), fetched by web/fetch-web.sh. Empty is fine.
+      - ./web:/srv/web:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
@@ -85,23 +87,19 @@ services:
     networks: [homeops]
 
   # Phase 2: restricted Docker API proxy. The API container can only reach
-  # Docker through this service (HAProxy ACLs by endpoint); it never mounts
-  # docker.sock itself. No ports are published. ALLOW_RESTARTS also permits
-  # kill at the proxy level (upstream ACL granularity) — HomeOps never calls it.
+  # Docker through this service; it never mounts docker.sock itself. No ports
+  # are published. docker-proxy/haproxy.cfg.template allows listing, stats,
+  # start, stop and restart, and nothing else (no create, exec or inspect).
   docker-proxy:
     image: tecnativa/docker-socket-proxy:0.3.0
     restart: unless-stopped
     environment:
-      CONTAINERS: "1"
-      SYSTEM: "1"
-      VERSION: "1"
-      PING: "1"
-      POST: "1"
-      ALLOW_START: "1"
-      ALLOW_STOP: "1"
-      ALLOW_RESTARTS: "1"
+      # What may be called is fixed by the template below, not by the image's
+      # CONTAINERS/POST switches.
+      LOG_LEVEL: info
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./docker-proxy/haproxy.cfg.template:/usr/local/etc/haproxy/haproxy.cfg.template:ro
     networks: [homeops]
 
   # Phase 4 (optional): this server joins your tailnet as `homelab-01` so the
@@ -127,7 +125,7 @@ services:
       - caddy
 
   # Phase 6 (optional): host health sampler (CPU, memory, temperature, battery,
-  # disks, network) pushed to the API every minute. Read-only host mounts.
+  # drives, network, uptime) pushed to the API every 10 s. Read-only host mounts.
   # Enable with `docker compose --profile health up -d`.
   agent:
     build:
@@ -142,12 +140,18 @@ services:
       HOSTNAME_LABEL: ${DOCKER_HOST_NAME:-home-server}
       PROC_ROOT: /host/proc
       SYS_ROOT: /host/sys
-      DISK_PATHS: /host/root
       HOST_ROOT_PREFIX: /host/root
+      SAMPLE_SECONDS: ${AGENT_SAMPLE_SECONDS:-10}
     volumes:
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
-      - /:/host/root:ro
+      # Drives mounted after the agent started are seen too.
+      - type: bind
+        source: /
+        target: /host/root
+        read_only: true
+        bind:
+          propagation: rslave
     depends_on:
       api:
         condition: service_healthy

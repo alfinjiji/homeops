@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
@@ -50,6 +51,8 @@ class LocalNotifications {
   Future<void> scheduleReminders(
     List<({String id, String title, String? body, DateTime when})> items,
   ) async {
+    // Browsers cannot schedule notifications for later.
+    if (kIsWeb) return;
     await initialize();
     // Completed or snoozed reminders must not still fire.
     try {

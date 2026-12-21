@@ -13,6 +13,9 @@ import 'helpers.dart';
 import 'storage.dart';
 import 'security.dart';
 
+/// Phone photos of a paper bill are a few megabytes.
+const maxReceiptBytes = 10 * 1000 * 1000;
+
 class BillsHandler {
   final Db db;
   final Config config;
@@ -56,6 +59,7 @@ class BillsHandler {
       'name': r['name'],
       'provider': r['provider'],
       'account_ref_masked': r['account_ref_masked'],
+      'unit': r['unit'],
       'interval_months': asInt(r['interval_months']),
       'anchor_day': asInt(r['anchor_day']),
       'expected_amount_cents': asInt(r['expected_amount_cents']),
@@ -72,6 +76,7 @@ class BillsHandler {
               'currency': r['currency'],
               'due_date': isoDate(asDate(last['due_date'])),
               'payment_method': last['payment_method'],
+              'units': asDouble(last['units']),
               'paid_by': last['paid_by']?.toString(),
             },
       'next_occurrence':
@@ -108,6 +113,23 @@ class BillsHandler {
       items.add(await billJson(r, today));
     }
     return jsonOk(page.envelope(items, rows.length));
+  }
+
+  /// The unit printed on the bill (kWh, kL, …), when usage is tracked.
+  String? _unit(Map<String, Object?> b) {
+    final u = optString(b, 'unit')?.trim();
+    if (u != null && u.length > 12) {
+      throw ApiException.unprocessable('unit is too long', {'unit': 'too_long'});
+    }
+    return (u == null || u.isEmpty) ? null : u;
+  }
+
+  double? _units(Map<String, Object?> b) {
+    final v = optNum(b, 'units');
+    if (v != null && v < 0) {
+      throw ApiException.unprocessable('units must be >= 0', {'units': 'invalid'});
+    }
+    return v;
   }
 
   List<int> _leadDays(Map<String, Object?> b) {
@@ -155,20 +177,29 @@ class BillsHandler {
       throw ApiException.unprocessable('expected_amount_cents must be >= 0');
     }
     final currency = _currency(b, h['default_currency'].toString());
-    final catId = optString(b, 'category_id');
+    var catId = optString(b, 'category_id');
     await _checkCategory(catId, hid);
+    // The presets name a category instead of knowing its id.
+    final catName = optString(b, 'category');
+    if (catId == null && catName != null) {
+      catId = (await db.queryOne(
+              "SELECT id FROM categories WHERE household_id=@h AND kind='bill' AND lower(name)=lower(@n)",
+              {'h': hid, 'n': catName}))?['id']
+          ?.toString();
+    }
     final leads = _leadDays(b);
     final row = await db.queryOne('''
       INSERT INTO bills(household_id, category_id, name, provider, account_ref_masked,
         interval_months, anchor_day, expected_amount_cents, currency,
-        reminder_lead_days, payment_method_default, notes)
-      VALUES (@h,@cat,@name,@prov,@acct,@inv,@anchor,@exp,@cur,@leads,@method,@notes)
+        reminder_lead_days, payment_method_default, notes, unit)
+      VALUES (@h,@cat,@name,@prov,@acct,@inv,@anchor,@exp,@cur,@leads,@method,@notes,@unit)
       RETURNING *
     ''', {
       'h': hid, 'cat': catId, 'name': name, 'prov': optString(b, 'provider'),
       'acct': optString(b, 'account_ref_masked'), 'inv': interval, 'anchor': anchor,
       'exp': expected, 'cur': currency, 'leads': leads,
       'method': optString(b, 'payment_method_default'), 'notes': optString(b, 'notes'),
+      'unit': _unit(b),
     });
     if (row == null) throw ApiException.internal('bill insert failed');
     await ensureOccurrences(db.query, row, today);
@@ -198,6 +229,7 @@ class BillsHandler {
 
     if (b.containsKey('name')) setField('name', reqString(b, 'name'), 'name');
     if (b.containsKey('provider')) setField('provider', optString(b, 'provider'), 'prov');
+    if (b.containsKey('unit')) setField('unit', _unit(b), 'unit');
     if (b.containsKey('notes')) setField('notes', optString(b, 'notes'), 'notes');
     if (b.containsKey('payment_method_default')) {
       setField('payment_method_default', optString(b, 'payment_method_default'), 'method');
@@ -319,7 +351,7 @@ class BillsHandler {
         SET paid_amount_cents=@amt, paid_at=@date, status=@st,
             payment_method=COALESCE(@method, payment_method),
             reference=COALESCE(@ref, reference),
-            note=COALESCE(@note, note), paid_by=@by
+            note=COALESCE(@note, note), units=COALESCE(@units, units), paid_by=@by
         WHERE id=@id RETURNING *
       ''', {
         'amt': total,
@@ -328,6 +360,7 @@ class BillsHandler {
         'method': optString(b, 'payment_method'),
         'ref': optString(b, 'reference'),
         'note': optString(b, 'note'),
+        'units': _units(b),
         'by': user.id,
         'id': occId,
       });
@@ -360,6 +393,100 @@ class BillsHandler {
       'status': newStatus,
     });
     return jsonOk(occurrenceJson(updated, today));
+  }
+
+  /// POST /bills/{id}/payments — a payment made earlier, including before the
+  /// bill was added here. It settles that month's scheduled entry if there is
+  /// one, and otherwise adds its own history row.
+  Future<Response> recordPayment(Request req, AuthUser user, String billId) async {
+    final b = await readJsonBody(req);
+    final hid = await resolveHousehold(auth, user, b['household_id']?.toString());
+    final today = await _today(hid);
+    final bill = await _bill(billId, hid);
+    final amount = reqInt(b, 'paid_amount_cents', min: 1);
+    final paidDate = parseBodyDate(b['paid_at'], 'paid_at');
+    if (paidDate.isAfter(today)) {
+      throw ApiException.unprocessable('paid_at cannot be in the future', {'paid_at': 'future'});
+    }
+    final values = <String, Object?>{
+      'b': billId,
+      'amt': amount,
+      'date': paidDate,
+      'method': optString(b, 'payment_method'),
+      'ref': optString(b, 'reference'),
+      'note': optString(b, 'note'),
+      'units': _units(b),
+      'by': user.id,
+    };
+    final anchor = asInt(bill['anchor_day']) ?? 1;
+    final lastDay = DateTime.utc(paidDate.year, paidDate.month + 1, 0).day;
+    final due = DateTime.utc(paidDate.year, paidDate.month, anchor < lastDay ? anchor : lastDay);
+    late Map<String, Object?> row;
+    await db.transaction<void>((tx) async {
+      final occ = await tx.queryOne(
+          'SELECT id, status FROM bill_occurrences WHERE bill_id=@b AND due_date=@d FOR UPDATE',
+          {'b': billId, 'd': due});
+      if (occ != null && occ['status'] == 'upcoming') {
+        row = (await tx.queryOne('''
+          UPDATE bill_occurrences SET paid_amount_cents=@amt, paid_at=@date, status='paid',
+            payment_method=@method, reference=@ref, note=@note, units=@units, paid_by=@by
+          WHERE id=@id RETURNING *
+        ''', {...values..remove('b'), 'id': occ['id'].toString()}))!;
+        await tx.execute('''
+          UPDATE reminders SET status='done', completed_by=@by, completed_at=now()
+          WHERE bill_occurrence_id=@o AND status<>'done'
+        ''', {'o': occ['id'].toString(), 'by': user.id});
+        return;
+      }
+      // Two payments in one month: file the second under its own date.
+      final rows = await tx.query('''
+        INSERT INTO bill_occurrences(bill_id, due_date, paid_amount_cents, paid_at, status,
+          payment_method, reference, note, units, paid_by, manual)
+        VALUES (@b,@due,@amt,@date,'paid',@method,@ref,@note,@units,@by,true)
+        ON CONFLICT (bill_id, due_date) DO NOTHING RETURNING *
+      ''', {...values, 'due': occ == null ? due : paidDate});
+      if (rows.isEmpty) {
+        throw ApiException.conflict('a payment is already recorded on that date');
+      }
+      row = rows.first;
+    });
+    await audit(db, hid, user.id, 'bill_occurrence', row['id'].toString(), 'recorded', {
+      'amount_cents': amount,
+    });
+    return jsonOk(occurrenceJson(row, today), status: 201);
+  }
+
+  /// DELETE /bills/{id}/occurrences/{occ}/payment — undoes a mistaken entry.
+  Future<Response> removePayment(Request req, AuthUser user, String billId, String occId) async {
+    final hid = await resolveHousehold(
+        auth, user, req.url.queryParameters['household_id']);
+    final occ = await _occurrenceOf(billId, occId, hid);
+    if (occ['paid_at'] == null) throw ApiException.conflict('nothing was paid here');
+    if (occ['paid_by']?.toString() != user.id &&
+        await auth.memberRole(hid, user.id) != 'admin') {
+      throw ApiException.forbidden('only the person who paid or an admin can undo this');
+    }
+    if (occ['manual'] == true) {
+      final files = await db.query(
+          'SELECT storage_path FROM receipt_files WHERE bill_occurrence_id=@o', {'o': occId});
+      if (files.isNotEmpty) StoragePool(config).requireWritable();
+      await db.query('DELETE FROM bill_occurrences WHERE id=@id', {'id': occId});
+      for (final f in files) {
+        try {
+          await File('${config.receiptsDir}/${f['storage_path']}').delete();
+        } catch (_) {}
+      }
+    } else {
+      await db.query('''
+        UPDATE bill_occurrences SET paid_amount_cents=NULL, paid_at=NULL, status='upcoming',
+          payment_method=NULL, reference=NULL, note=NULL, units=NULL, paid_by=NULL
+        WHERE id=@id
+      ''', {'id': occId});
+    }
+    await audit(db, hid, user.id, 'bill_occurrence', occId, 'payment_removed', {
+      'amount_cents': asInt(occ['paid_amount_cents']),
+    });
+    return jsonOk({'ok': true});
   }
 
   Future<Response> categories(Request req, AuthUser user) async {
@@ -398,22 +525,25 @@ class BillsHandler {
     final rows = billId == null
         ? await db.query('''
             SELECT to_char(date_trunc('month', o.paid_at), 'YYYY-MM') AS month,
-                   o.paid_amount_cents AS amount_cents
+                   o.paid_amount_cents AS amount_cents, o.units
             FROM bill_occurrences o JOIN bills b ON b.id = o.bill_id
             WHERE b.household_id=@h AND b.archived_at IS NULL AND o.paid_at IS NOT NULL
           ''', {'h': hid})
         : await db.query('''
             SELECT to_char(date_trunc('month', o.paid_at), 'YYYY-MM') AS month,
-                   o.paid_amount_cents AS amount_cents
+                   o.paid_amount_cents AS amount_cents, o.units
             FROM bill_occurrences o JOIN bills b ON b.id = o.bill_id
             WHERE b.household_id=@h AND b.id=@bid AND o.paid_at IS NOT NULL
           ''', {'h': hid, 'bid': billId});
     final totals = <String, int>{};
     final counts = <String, int>{};
+    final units = <String, double>{};
     for (final r in rows) {
       final month = r['month'].toString();
       totals[month] = (totals[month] ?? 0) + (asInt(r['amount_cents']) ?? 0);
       counts[month] = (counts[month] ?? 0) + 1;
+      final u = asDouble(r['units']);
+      if (u != null) units[month] = (units[month] ?? 0) + u;
     }
     final months = <Object?>[];
     var y = today.year, m = today.month;
@@ -429,6 +559,7 @@ class BillsHandler {
     for (final k in keys.reversed) {
       months.add({
         'month': k,
+        'units': units[k],
         'total_cents': totals[k] ?? 0,
         'count': counts[k] ?? 0,
       });
@@ -479,7 +610,7 @@ class BillsHandler {
 
   Future<Response> uploadReceipt(
       Request req, AuthUser user, String billId, String occId) async {
-    final b = await readJsonBody(req);
+    final b = await readJsonBody(req, maxBytes: maxReceiptBytes * 4 ~/ 3 + 4096);
     final hid = await resolveHousehold(auth, user, b['household_id']?.toString());
     await _occurrenceOf(billId, occId, hid);
     final filenameRaw = reqString(b, 'filename');
@@ -498,8 +629,8 @@ class BillsHandler {
       throw ApiException.unprocessable('content_base64 is not valid base64');
     }
     if (bytes.isEmpty) throw ApiException.unprocessable('empty file');
-    if (bytes.length > 2000000) {
-      throw ApiException.unprocessable('file too large (max 2 MB)', {
+    if (bytes.length > maxReceiptBytes) {
+      throw ApiException.unprocessable('file too large (max 10 MB)', {
         'size_bytes': '${bytes.length}'
       });
     }
@@ -591,7 +722,7 @@ class BillsHandler {
     final hid = await resolveHousehold(
         auth, user, req.url.queryParameters['household_id']);
     final rows = await db.query('''
-      SELECT b.name AS bill_name, b.provider, o.due_date, o.paid_at,
+      SELECT b.name AS bill_name, b.provider, o.due_date, o.paid_at, o.units, b.unit,
              o.paid_amount_cents, o.expected_amount_cents, b.currency,
              o.payment_method, o.reference,
              u.display_name AS paid_by_name
@@ -601,21 +732,17 @@ class BillsHandler {
       WHERE b.household_id=@h AND o.paid_at IS NOT NULL
       ORDER BY o.paid_at DESC
     ''', {'h': hid});
-    String esc(Object? v) {
-      final s = '${v ?? ''}';
-      return s.contains(',') || s.contains('"') || s.contains('\n')
-          ? '"${s.replaceAll('"', '""')}"'
-          : s;
-    }
+    const esc = csvCell;
 
     final buf = StringBuffer(
-        'bill,provider,due_date,paid_at,paid_amount_cents,expected_amount_cents,currency,payment_method,reference,paid_by\n');
+        'bill,provider,due_date,paid_at,paid_amount_cents,expected_amount_cents,currency,payment_method,reference,paid_by,units,unit\n');
     for (final r in rows) {
       buf.writeln([
         esc(r['bill_name']), esc(r['provider']), isoDate(asDate(r['due_date'])),
         isoDate(asDate(r['paid_at'])), asInt(r['paid_amount_cents']) ?? '',
         asInt(r['expected_amount_cents']) ?? '', esc(r['currency']),
         esc(r['payment_method']), esc(r['reference']), esc(r['paid_by_name']),
+        asDouble(r['units']) ?? '', esc(r['unit']),
       ].join(','));
     }
     return Response(200, headers: {

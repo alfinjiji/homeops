@@ -17,6 +17,28 @@ const _extMime = {
   'pdf': 'application/pdf',
 };
 
+class PickedBillFile {
+  final String name;
+  final String mime;
+  final List<int> bytes;
+  const PickedBillFile(this.name, this.mime, this.bytes);
+}
+
+/// Asks for a photo or PDF of a bill. Null when cancelled or unsupported.
+Future<PickedBillFile?> pickBillFile(BuildContext context) async {
+  final file = await FilePicker.pickFile(
+    type: FileType.custom,
+    allowedExtensions: const ['png', 'jpg', 'jpeg', 'webp', 'pdf'],
+  );
+  if (file == null) return null;
+  final mime = _extMime[(file.extension ?? '').toLowerCase()];
+  if (mime == null) {
+    if (context.mounted) showSnack(context, 'Unsupported file type');
+    return null;
+  }
+  return PickedBillFile(file.name, mime, await file.readAsBytes());
+}
+
 class ReceiptsSection extends StatefulWidget {
   final ApiClient api;
   final String billId;
@@ -66,7 +88,7 @@ class _ReceiptsSectionState extends State<ReceiptsSection> {
             final items = snap.data ?? const <ReceiptFile>[];
             if (items.isEmpty) {
               return Text(
-                'No receipts attached to the last payment yet.',
+                'Nothing attached to this payment yet.',
                 style: context.caption,
               );
             }
@@ -107,7 +129,7 @@ class _ReceiptsSectionState extends State<ReceiptsSection> {
                   : const Icon(Icons.attach_file, size: 18),
               label: const Text('Attach receipt'),
             ),
-            Text('Image or PDF, up to 2 MB', style: context.caption),
+            Text('Photo or PDF, up to 10 MB', style: context.caption),
           ],
         ),
       ],
@@ -115,38 +137,22 @@ class _ReceiptsSectionState extends State<ReceiptsSection> {
   }
 
   Future<void> _attach() async {
-    final file = await FilePicker.pickFile(
-      type: FileType.custom,
-      allowedExtensions: const ['png', 'jpg', 'jpeg', 'webp', 'pdf'],
-    );
+    final file = await pickBillFile(context);
     if (file == null || !mounted) return;
-    final ext = (file.extension ?? '').toLowerCase();
-    final mime = _extMime[ext];
-    if (mime == null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Unsupported file type')));
-      return;
-    }
     setState(() => _busy = true);
     try {
-      final bytes = await file.readAsBytes();
       await widget.api.uploadReceipt(
         widget.billId,
         widget.occurrenceId,
         filename: file.name,
-        contentType: mime,
-        bytes: bytes,
+        contentType: file.mime,
+        bytes: file.bytes,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Receipt attached')));
+      showSnack(context, 'Receipt attached');
       _reload();
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Upload failed. ${friendlyError(e)}')),
-        );
-      }
+      if (mounted) showSnack(context, 'Upload failed. ${friendlyError(e)}');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

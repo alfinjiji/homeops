@@ -35,6 +35,8 @@ class AuthResult {
       };
 }
 
+final String _decoyHash = hashPassword(randomToken(16));
+
 class AuthService {
   final Db db;
   final Config config;
@@ -96,8 +98,10 @@ class AuthService {
         'SELECT id, email, display_name, password_hash, timezone, is_active FROM users WHERE email = @e',
         {'e': email.trim()});
     // Generic failure for unknown user / bad password / inactive (no enumeration).
-    if (row == null || row['is_active'] != true ||
-        !verifyPassword(password, row['password_hash'] as String)) {
+    // An unknown email still costs one hash, so timing does not reveal which
+    // addresses have accounts.
+    final valid = verifyPassword(password, row?['password_hash'] as String? ?? _decoyHash);
+    if (row == null || row['is_active'] != true || !valid) {
       throw ApiException.unauthorized('invalid credentials');
     }
     loginLimiter.reset(key);

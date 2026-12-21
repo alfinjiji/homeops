@@ -153,3 +153,47 @@ List<Map<String, Object?>> stripMountPrefix(List<Map<String, Object?>> disks, St
       }
   ];
 }
+
+/// Real drives from the host's mount table (`/proc/1/mounts`): the system
+/// disk and anything mounted from a block device, such as external drives.
+/// Snap images, boot partitions and pooled views of the same drives are left
+/// out, so no space is counted twice.
+List<({String device, String mount})> parseMounts(String text) {
+  final out = <({String device, String mount})>[];
+  final seen = <String>{};
+  for (final line in text.split('\n')) {
+    final f = line.split(' ');
+    if (f.length < 3) continue;
+    final device = f[0], fsType = f[2];
+    if (!device.startsWith('/dev/') || device.startsWith('/dev/loop')) continue;
+    if (fsType == 'squashfs') continue;
+    // The kernel writes spaces and tabs in paths as octal escapes.
+    final mount = f[1].replaceAll(r'\040', ' ').replaceAll(r'\011', '\t');
+    if (mount == '/boot' || mount.startsWith('/boot/')) continue;
+    if (mount.startsWith('/var/lib/docker') || mount.startsWith('/var/lib/kubelet')) continue;
+    if (!seen.add(device)) continue;
+    out.add((device: device, mount: mount));
+  }
+  return out;
+}
+
+/// `system` for the root filesystem, `external` for drives mounted where
+/// removable and pooled drives go, `internal` otherwise.
+String diskKind(String mount) {
+  if (mount == '/') return 'system';
+  if (mount.startsWith('/mnt/') || mount.startsWith('/media/') || mount.startsWith('/run/media/')) {
+    return 'external';
+  }
+  return 'internal';
+}
+
+/// Bytes per second between two readings of a cumulative counter. Null when
+/// the counter restarted or no time passed.
+double? byteRate(int previous, int current, Duration elapsed) {
+  if (elapsed.inMilliseconds <= 0 || current < previous) return null;
+  return double.parse(((current - previous) * 1000 / elapsed.inMilliseconds).toStringAsFixed(1));
+}
+
+/// Seconds since boot, from the first field of `/proc/uptime`.
+int? parseUptime(String text) =>
+    double.tryParse(text.trim().split(RegExp(r'\s+')).first)?.floor();

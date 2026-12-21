@@ -118,22 +118,17 @@ class DevicesHandler {
         'created_at': asDateTime(r['created_at'])?.toIso8601String(),
       };
 
-  /// POST /devices/pairing — a member pairs one of their own devices; an
-  /// admin may pair one for another member (`user_id`).
+  /// POST /devices/pairing — pairs one of your own devices. A code signs its
+  /// bearer in as the account it was made for, so nobody, admin included, may
+  /// make one for another person: that would expose their private photos.
   Future<Response> createPairing(Request req, AuthUser user) async {
     final body = await readJsonBody(req);
     final hid = await resolveHousehold(auth, user, null);
-    var target = user.id;
     final requested = optString(body, 'user_id');
     if (requested != null && requested != user.id) {
-      await resolveHousehold(auth, user, hid, adminOnly: true);
-      final role = await auth.memberRole(hid, requested);
-      if (role == null) {
-        throw ApiException.unprocessable('user is not a member of this household',
-            {'user_id': 'invalid'});
-      }
-      target = requested;
+      throw ApiException.forbidden('you can only pair your own devices');
     }
+    final target = user.id;
 
     TailnetKey? key;
     final ts = tailscale;
@@ -172,7 +167,7 @@ class DevicesHandler {
   /// POST /devices/pair (public) — exchanges a single-use code for a device
   /// session. The code is claimed atomically so it can never be used twice.
   Future<Response> pair(Request req) async {
-    final ip = req.headers['x-forwarded-for'] ?? 'local';
+    final ip = clientIp(req);
     if (!pairLimiter.allow('pair|$ip', _now())) {
       throw ApiException.tooManyRequests();
     }

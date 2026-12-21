@@ -178,8 +178,8 @@ class UsageHandler {
         ?.toString()
         .trim();
     final defs = [
-      ('electricity', 'Electricity', 'kWh', 'plug', 0),
-      ('internet', 'Internet', 'GB', 'net_counters', 1),
+      ('electricity', 'Server power', 'kWh', 'server_power', 0),
+      ('internet', 'Network', 'GB', 'net_counters', 1),
       ('storage', 'Storage', 'GB', 'storage', 2),
       ('bills', 'Bills', cur ?? 'INR', 'bills', 3),
     ];
@@ -226,13 +226,13 @@ class UsageHandler {
     final out = List<double>.filled(starts.length, 0);
     final bounds = [...starts, end];
     switch (source) {
-      case 'plug' || 'net_counters':
+      case 'plug' || 'net_counters' || 'server_power':
         final rows = await db.query('''
           SELECT ts, counter::float8 AS c FROM usage_counters
           WHERE metric_id=@m::uuid AND ts >= @from ORDER BY ts
         ''', {'m': m['id'].toString(), 'from': starts.first.subtract(const Duration(days: 2))});
         final pts = [for (final r in rows) CounterPoint(asDateTime(r['ts'])!.toUtc(), asDouble(r['c'])!)];
-        final div = source == 'plug' ? 1000.0 : 1e9; // Wh→kWh, bytes→GB
+        final div = source == 'net_counters' ? 1e9 : 1000.0; // bytes→GB, Wh→kWh
         for (var i = 0; i < starts.length; i++) {
           final u = counterUsage(pts, bounds[i], bounds[i + 1]);
           out[i] = u.total / div;
@@ -241,8 +241,12 @@ class UsageHandler {
       case 'storage':
         for (var i = 0; i < starts.length; i++) {
           final r = await db.queryOne('''
-            SELECT COALESCE(sum(size_bytes),0)::float8 AS b FROM media_items
-            WHERE household_id=@h::uuid AND created_at >= @a AND created_at < @b
+            SELECT (SELECT COALESCE(sum(size_bytes),0) FROM media_items
+                     WHERE household_id=@h::uuid AND created_at >= @a AND created_at < @b)
+                 + (SELECT COALESCE(sum(rf.size_bytes),0) FROM receipt_files rf
+                     JOIN bill_occurrences o ON o.id=rf.bill_occurrence_id
+                     JOIN bills bl ON bl.id=o.bill_id
+                     WHERE bl.household_id=@h::uuid AND rf.created_at >= @a AND rf.created_at < @b) AS b
           ''', {'h': hid, 'a': bounds[i], 'b': bounds[i + 1]});
           out[i] = asDouble(r!['b'])! / 1e9;
         }
@@ -284,8 +288,14 @@ class UsageHandler {
     final past = values.sublist(0, values.length - 1);
     final avg = past.isEmpty ? null : past.reduce((a, b) => a + b) / past.length;
     final threshold = asDouble(m['alert_threshold']);
+    final metric = _metricJson(m);
+    if (m['source'] == 'server_power') {
+      final any = await db.queryOne(
+          'SELECT 1 AS x FROM usage_counters WHERE metric_id=@m::uuid LIMIT 1', {'m': m['id'].toString()});
+      metric['configured'] = any != null;
+    }
     return {
-      'metric': _metricJson(m),
+      'metric': metric,
       'periods': [
         for (var i = 0; i < starts.length; i++)
           {
@@ -416,8 +426,13 @@ class UsageHandler {
       p['at'] = v;
     }
     if (b.containsKey('plug_kind') || b.containsKey('plug_url')) {
-      if (m['source'] != 'plug') {
-        throw ApiException.unprocessable('only plug metrics have a plug', {'plug_url': 'invalid'});
+      if (m['source'] != 'plug' && m['source'] != 'server_power') {
+        throw ApiException.unprocessable('only power metrics have a plug', {'plug_url': 'invalid'});
+      }
+      // A plug replaces the processor sensor, whose readings count differently.
+      if (m['source'] == 'server_power') {
+        sets.add("source='plug'");
+        await db.query('DELETE FROM usage_counters WHERE metric_id=@m::uuid', {'m': id});
       }
       sets.add('config=@cfg::jsonb');
       p['cfg'] = jsonEncode(_plugConfig(b));

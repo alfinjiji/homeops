@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../src/nav.dart';
@@ -11,6 +12,7 @@ class MoreScreen extends StatelessWidget {
   const MoreScreen({super.key, required this.onGo, this.reminderBadge = 0});
 
   static const _items = [
+    (AppScreen.utilities, 'Utilities', 'Electricity, water, broadband and waste bills'),
     (AppScreen.grocery, 'Grocery', 'Stock, expiry and barcode scanning'),
     (AppScreen.shopping, 'Shopping', 'Shared shopping list'),
     (AppScreen.reminders, 'Reminders', 'Due, upcoming and recurring'),
@@ -27,6 +29,7 @@ class MoreScreen extends StatelessWidget {
         const SizedBox(height: 14),
         GroupCard(children: [
           for (final (screen, title, subtitle) in _items)
+            if (!kIsWeb || screen != AppScreen.sync)
             ListTile(
               key: ValueKey('more-${screen.name}'),
               leading: IconBadge(screen.icon, color: kLink),

@@ -139,6 +139,10 @@ class RateLimiter {
 
   bool allow(String key, DateTime now) {
     final cutoff = now.subtract(window);
+    // Forget idle keys so made-up ones cannot grow the map without limit.
+    if (_hits.length > 1000) {
+      _hits.removeWhere((_, hits) => hits.isEmpty || hits.last.isBefore(cutoff));
+    }
     final list = (_hits[key] ?? []).where((t) => t.isAfter(cutoff)).toList();
     if (list.length >= maxAttempts) {
       _hits[key] = list;

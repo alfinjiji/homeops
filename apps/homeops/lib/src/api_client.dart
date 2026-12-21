@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'cache_store.dart';
 import 'models.dart';
 import 'models_media.dart';
+import 'web_store_stub.dart' if (dart.library.js_interop) 'web_store.dart';
 
 abstract class TokenStore {
   Future<String?> readAccess();
@@ -34,6 +35,26 @@ class SecureTokenStore implements TokenStore {
   Future<void> clear() async {
     await _s.delete(key: 'access_token');
     await _s.delete(key: 'refresh_token');
+  }
+}
+
+/// The browser has no keychain. Tokens sit in this site's storage, which the
+/// server's content security policy keeps other scripts away from.
+class WebTokenStore implements TokenStore {
+  @override
+  Future<String?> readAccess() async => webRead('homeops_access_token');
+  @override
+  Future<String?> readRefresh() async => webRead('homeops_refresh_token');
+  @override
+  Future<void> write(String access, String refresh) async {
+    webWrite('homeops_access_token', access);
+    webWrite('homeops_refresh_token', refresh);
+  }
+
+  @override
+  Future<void> clear() async {
+    webRemove('homeops_access_token');
+    webRemove('homeops_refresh_token');
   }
 }
 
@@ -118,7 +139,7 @@ class ApiClient {
     TokenStore? tokenStore,
     this.cache,
     http.Client? httpClient,
-  }) : tokens = tokenStore ?? SecureTokenStore(),
+  }) : tokens = tokenStore ?? (kIsWeb ? WebTokenStore() : SecureTokenStore()),
        _http = httpClient ?? http.Client();
 
   bool get hasSession {
@@ -218,8 +239,10 @@ class ApiClient {
 
   /// Refresh tokens are single-use, so concurrent callers must share one
   /// refresh: a second use of the same token revokes the whole session.
-  Future<bool> _refreshTokens() =>
-      _refreshing ??= _doRefresh().whenComplete(() => _refreshing = null);
+  Future<bool> _refreshTokens() => _refreshing ??=
+      // Browser tabs share the stored token, so they must take turns too.
+      withTabLock('homeops-refresh', _doRefresh)
+          .whenComplete(() => _refreshing = null);
 
   Future<bool> _doRefresh() async {
     final refresh = await tokens.readRefresh();
@@ -397,6 +420,14 @@ class ApiClient {
   Future<Bill> patchBill(String id, Map<String, Object?> body) async {
     final j = await _request('PATCH', '/bills/$id', body: body);
     return Bill.fromJson(j);
+  }
+
+  /// Records a payment made earlier, including one older than the bill.
+  Future<Occurrence> recordPayment(String billId, Map<String, Object?> body) async =>
+      Occurrence.fromJson(await _request('POST', '/bills/$billId/payments', body: body));
+
+  Future<void> removePayment(String billId, String occId) async {
+    await _request('DELETE', '/bills/$billId/occurrences/$occId/payment');
   }
 
   Future<void> archiveBill(String id) async {
@@ -897,6 +928,20 @@ class ApiClient {
   }
 
   /// Cheap reachability check (public /health).
+  /// The version of the web app the server is serving at /app/, or null when
+  /// it has not been installed there.
+  Future<String?> getWebAppVersion() async {
+    try {
+      final res = await _http
+          .get(Uri.parse('$_origin/app/version.json'), headers: extraHeaders)
+          .timeout(const Duration(seconds: 5));
+      if (res.statusCode != 200) return null;
+      return (jsonDecode(res.body) as Map)['version']?.toString();
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> ping() async {
     final res = await _raw('GET', '/health', timeout: const Duration(seconds: 3), retry: false);
     if (res.statusCode != 200) throw _rawError(res);

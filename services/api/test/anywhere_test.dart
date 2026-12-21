@@ -213,14 +213,17 @@ void main() {
         expect(bad.$1, 422);
       });
 
-      test('only admins pair for someone else; others cannot revoke your device', () async {
+      test('nobody pairs as someone else; others cannot revoke your device', () async {
         final bob = (await call('GET', '/household/members', token: admin))
             .$2['items'].firstWhere((dynamic m) => (m['email'] as String).startsWith('bob'));
-        final denied = await call('POST', '/devices/pairing',
-            token: m1, body: {'user_id': bob['user_id'] ?? bob['id']});
-        expect(denied.$1, 403);
-        final ok = await call('POST', '/devices/pairing',
-            token: admin, body: {'user_id': bob['user_id'] ?? bob['id']});
+        // A pairing code signs its bearer in as that account, so not even an
+        // admin may create one for another member.
+        for (final token in [m1, admin]) {
+          final denied = await call('POST', '/devices/pairing',
+              token: token, body: {'user_id': bob['user_id'] ?? bob['id']});
+          expect(denied.$1, 403);
+        }
+        final ok = await call('POST', '/devices/pairing', token: m2, body: {});
         expect(ok.$1, 201, reason: ok.$2.toString());
         final payload = jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(ok.$2['qr_payload'] as String)))) as Map;
         final paired = await call('POST', '/devices/pair',
@@ -596,7 +599,8 @@ void main() {
         final internet = byKey['internet']['id'] as String;
         final a = await raw('POST', '/agent/samples', json: {'hostname': 'homelab-01', 'net_rx_bytes': 2000000000, 'net_tx_bytes': 1000000000}, token: agentToken);
         expect(a.statusCode, 202);
-        await Future<void>.delayed(const Duration(milliseconds: 20));
+        // Counters are stored once a minute; age the first one instead of waiting.
+        await db.query("UPDATE usage_counters SET ts = ts - interval '2 minutes'");
         await raw('POST', '/agent/samples', json: {'hostname': 'homelab-01', 'net_rx_bytes': 5000000000, 'net_tx_bytes': 2000000000}, token: agentToken);
         final s = await call('GET', '/usage/metrics/$internet/series?months=6', token: m1);
         expect((s.$2['current'] as Map)['value'], closeTo(4.0, 0.001), reason: '(5+2)-(2+1) GB');

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// HomeOps design tokens: neutral surfaces, one brand accent (`kLink`) for
@@ -142,6 +143,8 @@ ThemeData buildHomeOpsTheme(Brightness brightness) {
   final base = ThemeData(
     useMaterial3: true,
     brightness: brightness,
+    // iPhone browsers have no font by the iOS typography's names.
+    fontFamily: kIsWeb ? 'Roboto' : null,
     colorScheme: scheme,
     scaffoldBackgroundColor: background,
   );
