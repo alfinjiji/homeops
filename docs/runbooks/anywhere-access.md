@@ -13,6 +13,8 @@ phone/PC does not need the Tailscale app. Only the HomeOps port is reachable.
 1. In the Tailscale admin console apply `infra/tailscale/acl.example.json`
    (tags `tag:homeops-server` / `tag:homeops-client`; clients may reach the
    server on port 443 only).
+   Under **DNS**, also enable **MagicDNS** and **HTTPS Certificates**: the apps
+   connect over HTTPS, and the sidecar needs a certificate for the server name.
 2. Create an **auth key** for the server (tag `tag:homeops-server`) and an
    **OAuth client** with the `auth_keys` write scope (used to mint single-use
    keys for new devices).
