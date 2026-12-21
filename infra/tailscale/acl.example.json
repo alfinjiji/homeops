@@ -7,6 +7,10 @@
     "tag:homeops-client": ["autogroup:admin"]
   },
   "acls": [
-    { "action": "accept", "src": ["tag:homeops-client"], "dst": ["tag:homeops-server:443"] }
+    // Devices paired with HomeOps (embedded node) ...
+    { "action": "accept", "src": ["tag:homeops-client"], "dst": ["tag:homeops-server:443"] },
+    // ... and your own devices running the normal Tailscale app. Without this
+    // line a phone with the Tailscale app on is blocked from the server.
+    { "action": "accept", "src": ["autogroup:member"], "dst": ["tag:homeops-server:443"] }
   ]
 }

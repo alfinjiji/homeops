@@ -507,6 +507,109 @@ void main() {
       expect(bridge.lastAuthKey, isNull); // key spent
     });
 
+    test('away with the Tailscale app on: reaches the tailnet name directly, no embedded node', () async {
+      final api = api0();
+      final bridge = FakeBridge(const NetEndpoint('http://127.0.0.1:9', {'x-homeops-net-token': 't'}));
+      final seen = <String>[];
+      final r = RouteResolver(
+        api: api,
+        bridge: bridge,
+        deviceName: 't',
+        probeClient: MockClient((req) async {
+          seen.add(req.url.host);
+          if (req.url.host == 'h.ts.net') return http.Response('{}', 200);
+          throw const SocketException('unreachable');
+        }),
+      )..pairing = const PairingInfo(code: '', lanUrl: '', tailnetHost: 'h.ts.net');
+      expect(await r.resolve(), SyncRoute.tunnel);
+      expect(api.routeUrl, 'https://h.ts.net');
+      expect(bridge.starts, 0);
+      expect(seen.first, 'home'); // home is always tried first
+    });
+
+    test('a typed away address wins over the server-advertised one', () async {
+      final api = api0();
+      final r = RouteResolver(
+        api: api,
+        bridge: const UnavailableNetBridge(),
+        deviceName: 't',
+        probeClient: MockClient((req) async {
+          if (req.url.host == 'mine.example') return http.Response('{}', 200);
+          throw const SocketException('x');
+        }),
+      )
+        ..pairing = const PairingInfo(code: '', lanUrl: '', tailnetHost: 'h.ts.net')
+        ..awayOverride = 'https://mine.example/';
+      expect(await r.resolve(), SyncRoute.tunnel);
+      expect(api.routeUrl, 'https://mine.example');
+    });
+
+    test('the saved home address is tried before the advertised one', () async {
+      final api = api0();
+      final seen = <String>[];
+      final r = RouteResolver(
+        api: api,
+        bridge: const UnavailableNetBridge(),
+        deviceName: 't',
+        probeClient: MockClient((req) async {
+          seen.add(req.url.host);
+          return http.Response('{}', 200);
+        }),
+      )..pairing = const PairingInfo(code: '', lanUrl: 'http://homelab.local:8080', tailnetHost: '');
+      expect(await r.resolve(), SyncRoute.lan);
+      expect(seen, ['home']);
+      expect(api.routeUrl, isNull);
+    });
+
+    test('a failed request finds the way and is retried once', () async {
+      var awayUp = false;
+      final hosts = <String>[];
+      final api = ApiClient(
+        baseUrl: 'http://home',
+        tokenStore: MemoryTokenStore()..access = 'a',
+        httpClient: MockClient((req) async {
+          hosts.add(req.url.host);
+          if (req.url.host == 'home') throw const SocketException('not at home');
+          return http.Response(jsonEncode({'count': 3, 'size_bytes': 0, 'folders': []}), 200);
+        }),
+      );
+      final r = RouteResolver(
+        api: api,
+        bridge: const UnavailableNetBridge(),
+        deviceName: 't',
+        probeClient: MockClient((req) async {
+          if (req.url.host == 'h.ts.net') {
+            awayUp = true;
+            return http.Response('{}', 200);
+          }
+          throw const SocketException('x');
+        }),
+      )..pairing = const PairingInfo(code: '', lanUrl: '', tailnetHost: 'h.ts.net');
+      api.onUnreachable = r.recover;
+      final sum = await api.getMediaSummary();
+      expect(sum.count, 3);
+      expect(awayUp, isTrue);
+      expect(hosts, ['home', 'h.ts.net']);
+    });
+
+    test('recovery is rate-limited and reports false when nothing changed', () async {
+      final api = api0();
+      var probes = 0;
+      final r = RouteResolver(
+        api: api,
+        bridge: const UnavailableNetBridge(),
+        deviceName: 't',
+        probeClient: MockClient((req) async {
+          probes++;
+          throw const SocketException('x');
+        }),
+      );
+      expect(await r.recover(), isFalse);
+      final after = probes;
+      expect(await r.recover(), isFalse); // within the cool-down: no new probes
+      expect(probes, after);
+    });
+
     test('reports none when neither route answers', () async {
       final api = api0();
       final r = RouteResolver(
