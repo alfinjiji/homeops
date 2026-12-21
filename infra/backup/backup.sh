@@ -38,4 +38,5 @@ echo "pruning dumps older than ${RETENTION_DAYS} days"
 # shellcheck disable=SC2086 # PRUNE is a list of fixed paths
 find ${PRUNE} -name 'homeops-*.dump*' -type f -mtime +"${RETENTION_DAYS}" -delete 2>/dev/null || true
 echo "backup done: ${OUT}"
+# shellcheck disable=SC2012 # listing for the log only
 ls -la "${DIR}" | tail -5

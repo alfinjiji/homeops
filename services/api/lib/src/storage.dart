@@ -15,8 +15,10 @@ import 'media.dart' show mediaVisibleSql;
 /// Returns `df -P -B1 <path>` output. Injectable so tests are deterministic.
 typedef DfRunner = Future<String> Function(String path);
 
-Future<String> _df(String path) async =>
-    (await Process.run('df', ['-P', '-B1', path])).stdout as String;
+/// A failing drive can leave df stuck, so give up rather than hang the request.
+Future<String> _df(String path) => Process.run('df', ['-P', '-B1', path])
+    .then((r) => r.stdout as String)
+    .timeout(const Duration(seconds: 5), onTimeout: () => '');
 
 /// True when [path] is a readable file of exactly [size] bytes.
 Future<bool> readableFile(String path, int size) async {

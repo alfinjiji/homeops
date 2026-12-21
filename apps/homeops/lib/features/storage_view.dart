@@ -197,9 +197,11 @@ class _DiskCard extends StatelessWidget {
             LinearProgressIndicator(value: total == 0 ? 0 : used / total),
             const SizedBox(height: 6),
             Text(
-                disk.online
-                    ? '${formatBytes(used)} used · ${formatBytes(total - used)} free'
-                    : 'Not connected',
+                !disk.online
+                    ? 'Not connected'
+                    : disk.totalBytes == null
+                        ? 'Size unavailable'
+                        : '${formatBytes(used)} used · ${formatBytes(total - used)} free',
                 style: context.caption),
           ]),
         ),
