@@ -8,6 +8,21 @@ import 'mailer.dart';
 import 'security.dart';
 import 'telegram.dart';
 
+const _months = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+/// "8 Dec 2026", for text people read.
+String _plainDate(DateTime d) => '${d.day} ${_months[d.month - 1]} ${d.year}';
+
+/// 1.000 → "1", 2.500 → "2.5".
+String _qty(Object? v) {
+  final n = asDouble(v);
+  if (n == null) return '${v ?? ''}';
+  return n == n.roundToDouble() ? '${n.round()}' : '$n';
+}
+
 /// One reminder-generation + delivery pass (task 1.7/1.8).
 /// Safe to re-run: generation dedupes on `dedupe_key`, deliveries on
 /// UNIQUE(reminder_id, channel, recipient_id).
@@ -66,21 +81,36 @@ Future<Map<String, Object?>> runReminderTick(
       ''', {'b': bill['id'].toString(), 'hor': horizonDate});
       for (final occ in occs) {
         final due = asDate(occ['due_date'])!;
+        DateTime schedule(int lead) =>
+            atNineAmHousehold(due.subtract(Duration(days: lead)), tz);
+        // A bill added late has several lead times already behind it. Only
+        // the latest of those is worth sending, not all of them at once.
+        final passed = leads.where((l) => !schedule(l).isAfter(now));
+        final latestPassed =
+            passed.isEmpty ? null : passed.reduce((a, b) => a < b ? a : b);
+        final expected = asInt(occ['expected_amount_cents']) ??
+            asInt(bill['expected_amount_cents']);
         for (final lead in leads) {
-          final schedDate = due.subtract(Duration(days: lead));
-          final schedAt = atNineAmHousehold(schedDate, tz);
-          final isOverdue = due.isBefore(today);
+          final schedAt = schedule(lead);
+          final late = !schedAt.isAfter(now);
+          if (late && lead != latestPassed) continue;
+          final daysLeft = late ? due.difference(today).inDays : lead;
           if (await insertReminder({
             'h': hid,
             'kind': 'bill',
-            'title': lead == 0
-                ? '${bill['name']} is due today'
-                : isOverdue
-                    ? '${bill['name']} is overdue'
-                    : '${bill['name']} due in $lead day${lead == 1 ? '' : 's'}',
-            'body':
-                '${bill['provider'] ?? ''} · due ${isoDate(due)} · expected ${occ['expected_amount_cents'] ?? bill['expected_amount_cents'] ?? '?'} ${bill['currency']}',
-            'sched': schedAt.isBefore(now) ? now : schedAt,
+            'title': daysLeft < 0
+                ? '${bill['name']} is overdue'
+                : daysLeft == 0
+                    ? '${bill['name']} is due today'
+                    : '${bill['name']} due in $daysLeft day${daysLeft == 1 ? '' : 's'}',
+            'body': [
+              if ((bill['provider'] as String?)?.isNotEmpty ?? false)
+                bill['provider'],
+              'due ${_plainDate(due)}',
+              if (expected != null)
+                'expected ${bill['currency']} ${(expected / 100).toStringAsFixed(2)}',
+            ].join(' · '),
+            'sched': late ? now : schedAt,
             'bill': bill['id'].toString(),
             'occ': occ['id'].toString(),
             'groc': null,
@@ -110,7 +140,7 @@ Future<Map<String, Object?>> runReminderTick(
         'h': hid,
         'kind': 'expiry',
         'title': '${it['name']} expires ${isoDate(exp)}',
-        'body': '${it['location']} · ${it['quantity']} ${it['unit']} left',
+        'body': '${it['location']} · ${_qty(it['quantity'])} ${it['unit']} left',
         'sched': sched.isBefore(now) ? now : sched,
         'bill': null,
         'occ': null,
@@ -146,7 +176,7 @@ Future<Map<String, Object?>> runReminderTick(
         'kind': 'low_stock',
         'title': '${it['name']} is below minimum',
         'body':
-            '${it['location']} · ${it['quantity']} ${it['unit']} left (minimum ${it['low_stock_threshold']})',
+            '${it['location']} · ${_qty(it['quantity'])} ${it['unit']} left (minimum ${_qty(it['low_stock_threshold'])})',
         'sched': now,
         'bill': null,
         'occ': null,

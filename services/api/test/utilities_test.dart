@@ -11,6 +11,7 @@ import 'package:homeops_api/src/db.dart';
 import 'package:homeops_api/src/helpers.dart';
 import 'package:homeops_api/src/media.dart';
 import 'package:homeops_api/src/postgres_db.dart';
+import 'package:homeops_api/src/workers.dart';
 import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:test/test.dart';
 
@@ -224,6 +225,28 @@ homeops /mnt/homeops/pool fuse.mergerfs rw 0 0
           (detail.$2['history'] as List)
               .where((o) => (o as Map)['paid_at'] != null),
           isEmpty);
+    });
+
+    test('a bill added late reminds once, in readable money', () async {
+      await db.query('DELETE FROM reminders');
+      final today = DateTime.now().toUtc();
+      final bill = await call('POST', '/bills', body: {
+        'name': 'Late bill', 'anchor_day': 1, 'interval_months': 1,
+        'expected_amount_cents': 184000, 'reminder_lead_days': [7, 1, 0],
+      });
+      await runReminderTick(db);
+      await runReminderTick(db);
+      final rows = await db.query(
+          "SELECT r.title, r.body FROM reminders r JOIN bill_occurrences o ON o.id=r.bill_occurrence_id "
+          "WHERE r.bill_id=@b AND r.scheduled_for <= now() ORDER BY o.due_date",
+          {'b': bill.$2['id']});
+      // This month's due day is the 1st, so its reminder times have passed.
+      if (today.day > 1) expect(rows, hasLength(1));
+      for (final r in rows) {
+        expect(r['body'], contains('expected INR 1840.00'));
+        expect(r['body'], isNot(startsWith(' ')));
+      }
+      await call('DELETE', '/bills/${bill.$2['id']}');
     });
 
     test('future payments are refused', () async {
