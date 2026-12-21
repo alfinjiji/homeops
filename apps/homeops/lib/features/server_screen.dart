@@ -333,6 +333,8 @@ class ServerScreen extends StatelessWidget {
       child: Column(
         children: [
           const TabBar(
+            // Keeps all four names whole on a 320 px phone.
+            labelPadding: EdgeInsets.symmetric(horizontal: 4),
             tabs: [
               Tab(text: 'Health'),
               Tab(text: 'Usage'),
