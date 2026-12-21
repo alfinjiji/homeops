@@ -1,0 +1,100 @@
+<!doctype html>
+<!-- HANDOFF
+Scope: Server → Storage tab (docs/plans/external-storage-pool.md §6) and iPhone PWA screens (docs/plans/ios-pwa.md §6).
+Screens: Storage (Drives, By type, By member, Files); iPhone Sign in, Install card, Back up, Notifications.
+Storage states: ok, degraded (disk1 missing), offline, loading, error, not configured.
+Backup states: idle, hashing, uploading, paused, done, storage offline.
+Tokens (from apps/homeops/lib/src/theme.dart): bg #F6F7F9, surface #FFF, ink #14171C, muted #5B616B,
+  border #E3E6EA / #CBD0D7, action #0066CC, info #0061C2, ok #1B7337, warn #8A5A00, danger #C12626.
+  Radius 12 (card), 10 (control). Targets ≥44px. Type: platform font, 22/26 titles, 15 body, 13 caption.
+Flutter mapping: tab → TabBar in server_screen.dart; views → ChoiceChip; lists → GroupCard;
+  bars → LinearProgressIndicator; states → EmptyState / ErrorState (widgets.dart).
+Confirmed: match the app's look; uploads continue with one drive missing; all members see Storage,
+  database backups listed for admins only; identical uploads stored once.
+Placeholders: all file names, counts and sizes are sample data. Dark theme not drawn: use AppColors.dark.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HomeOps: storage tab and iPhone web app</title>
+<style>
+body{margin:0;background:#f6f7f9;color:#14171c;font:15px/1.45 system-ui,sans-serif}
+main{max-width:960px;margin:0 auto;padding:24px 16px;display:flex;flex-direction:column;gap:16px}
+h1{font-size:22px;margin:0}h2{font-size:18px;margin:0}
+button{font:inherit;cursor:pointer;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid #cbd0d7;background:#fff;color:#14171c}
+button[aria-pressed=true]{background:#e1eefc;border-color:#0066cc;color:#003a75;font-weight:600}
+button.primary{background:#0066cc;border-color:#0066cc;color:#fff;font-weight:600}
+button:focus-visible,input:focus-visible{outline:2px solid #0061c2;outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.col{display:flex;flex-direction:column;gap:12px}
+.card{background:#fff;border:1px solid #e3e6ea;border-radius:12px;padding:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.between{display:flex;justify-content:space-between;gap:12px}
+.muted{color:#5b616b;font-size:13px}
+.bar{height:8px;border-radius:5px;background:#eef0f3;overflow:hidden}.bar i{display:block;height:100%;background:#0066cc}
+.states{font-size:12px;border:1px dashed #cbd0d7;border-radius:10px;padding:8px}
+.phone{width:100%;max-width:390px;margin:0 auto;box-sizing:border-box}
+input{min-height:44px;border:1px solid #cbd0d7;border-radius:10px;padding:0 12px;font-size:16px}
+label{display:flex;flex-direction:column;gap:6px;font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<div class="row" id="nav"></div>
+<div class="row states" id="states"></div>
+<div class="col" id="view" aria-live="polite"></div>
+</main>
+<script>
+const s = {page:'storage', status:'ok', view:'Drives', disk:'All drives', screen:'Back up', phase:'idle', notify:false};
+const $ = id => document.getElementById(id);
+const chips = (key, items) => items.map(v => `<button data-k="${key}" data-v="${v}" aria-pressed="${s[key]===v}">${v}</button>`).join('');
+const bar = p => `<div class="bar"><i style="width:${p}%"></i></div>`;
+const list = rows => `<div class="card col">${rows.map(([n,sub,size]) => `<div class="between"><div><div>${n}</div><div class="muted">${sub}</div></div><span>${size}</span></div>`).join('') || '<span class="muted">No files to show.</span>'}</div>`;
+const centered = (title, text, extra='') => `<div class="card col" style="text-align:center;padding:40px"><strong>${title}</strong><span class="muted">${text}</span>${extra}</div>`;
+const files = [['IMG_4021.HEIC','Photo · You · disk2','2.4 MB'],['VID_0187.mov','Video · Family member · disk1','1.2 GB'],['electricity-receipt.pdf','Receipt · You · disk2','310 KB'],['homeops-20261221.dump','Database backup · admins only · disk1','4 MB']];
+
+function storage() {
+  const st = s.status;
+  if (st === 'loading') return centered('Reading drives…', 'This takes a moment.');
+  if (st === 'error') return centered('Could not load storage', 'Check your connection to the server.', '<div><button class="primary" data-k="status" data-v="ok">Try again</button></div>');
+  if (st === 'not set up') return centered('External storage is not set up', "Files are kept on the server's internal disk.");
+  const down = st === 'degraded', off = st === 'offline';
+  const drive = (n, size, used, gone) => `<div class="card col"><div class="between"><strong>${n} · ${size} GB</strong><span style="color:${gone?'#c12626':'#1b7337'};font-weight:600">${gone?'Missing':'Online'}</span></div>${bar(gone?0:used/size*100)}<span class="muted">${gone?'Not connected':`${used} GB used · ${size-used} GB free`}</span></div>`;
+  let body = '';
+  if (s.view === 'Drives') body = `<div class="grid">${drive('disk1',233,12,down||off)}${drive('disk2',466,28,off)}</div>`;
+  if (s.view === 'By type') body = list([['Videos','86 files','27 GB'],['Photos','4,120 files','12 GB'],['Database backups','14 files','56 MB'],['Receipts','23 files','9 MB']]);
+  if (s.view === 'By member') body = list([['You','3,010 files','29 GB'],['Family member','1,196 files','10 GB']]);
+  if (s.view === 'Files') body = `<div class="row">${chips('disk',['All drives','disk1','disk2'])}</div>` + list(off ? [] : files.filter(f => (s.disk==='All drives' || f[1].endsWith(s.disk)) && !(down && f[1].endsWith('disk1'))));
+  const note = down ? '<div class="card" role="status" style="background:#fff6e5;color:#8a5a00"><strong>disk1 is missing.</strong> Uploads continue to disk2. Files on disk1 are unavailable until it is reconnected.</div>'
+    : off ? '<div class="card" role="alert" style="background:#fdecec;color:#8c1d18"><strong>Storage offline.</strong> Uploads are paused. Nothing is written to the internal disk.</div>' : '';
+  return `<h1>Server · Storage</h1>${note}<div class="card col"><div class="between"><strong style="font-size:26px">${off?'Unavailable':down?'28 GB of 466 GB used':'40 GB of 699 GB used'}</strong><span style="font-weight:700;color:${off?'#c12626':down?'#8a5a00':'#1b7337'}">${off?'Offline':down?'Degraded':'Healthy'}</span></div>${bar(off?0:6)}<span class="muted">Both USB drives work as one pool · one copy of each file</span></div><div class="row">${chips('view',['Drives','By type','By member','Files'])}</div>${body}`;
+}
+
+function iphone() {
+  if (s.screen === 'Sign in') return `<h1>HomeOps</h1><label>Email<input type="email" autocomplete="username"></label><label>Password<input type="password" autocomplete="current-password"></label><button class="primary" data-k="screen" data-v="Back up">Sign in</button>`;
+  if (s.screen === 'Install card') return `<div class="card col"><h2>Add HomeOps to your Home Screen</h2><ol><li>Tap <strong>Share</strong> in Safari</li><li>Choose <strong>Add to Home Screen</strong></li><li>Open HomeOps from the new icon</li></ol><span class="muted">Needed for notifications.</span><button data-k="screen" data-v="Back up">Not now</button></div>`;
+  if (s.screen === 'Notifications') return `<h1>Notifications</h1><div class="card col"><span class="muted">Get bill and reminder alerts on this iPhone.</span><button class="primary" data-k="notify" data-v="toggle">${s.notify?'Turn off notifications':'Enable notifications'}</button><span class="muted">${s.notify?'On for this iPhone.':'Off. iOS will ask for permission.'}</span></div>`;
+  const [title, note, pct] = {idle:['Nothing uploading','Files already saved are skipped.'],hashing:['Checking 80 files…','Keep this screen open.',8],uploading:['Uploading 12 of 80','Keep this screen open.',15],paused:['Paused at 12 of 80','Connection lost. Nothing uploaded is lost.',15],done:['Backup finished','70 uploaded · 8 already saved · 2 skipped (not photo or video)'],'storage offline':['Storage offline','The server drives are not connected. Try again later.']}[s.phase];
+  return `<h1>Back up</h1><button class="primary" data-k="phase" data-v="uploading">Select photos</button><button data-k="phase" data-v="uploading">Pick a folder</button><div class="card col" role="status"><strong>${title}</strong>${pct?bar(pct):''}<span class="muted">${note}</span>${s.phase==='paused'?'<button data-k="phase" data-v="uploading">Pick again to resume</button>':''}</div>`;
+}
+
+function render() {
+  const pages = [['storage','Storage tab'],['iphone','iPhone web app']];
+  $('nav').innerHTML = pages.map(([v,l]) => `<button data-k="page" data-v="${v}" aria-pressed="${s.page===v}">${l}</button>`).join('');
+  const isStorage = s.page === 'storage';
+  $('states').innerHTML = isStorage ? 'States: ' + chips('status',['ok','degraded','offline','loading','error','not set up'])
+    : 'Screen: ' + chips('screen',['Sign in','Install card','Back up','Notifications']) + (s.screen==='Back up' ? ' State: ' + chips('phase',['idle','hashing','uploading','paused','done','storage offline']) : '');
+  $('view').className = isStorage ? 'col' : 'col phone';
+  $('view').innerHTML = isStorage ? storage() : iphone();
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('button[data-k]');
+  if (!b) return;
+  if (b.dataset.k === 'notify') s.notify = !s.notify; else s[b.dataset.k] = b.dataset.v;
+  render();
+});
+render();
+</script>
+</body>
+</html>
