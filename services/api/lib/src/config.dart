@@ -31,7 +31,11 @@ class Config {
   final String tailnet; // tailnet name or '-' for the OAuth client's own
   final String serverTailnetHost; // e.g. homelab-01.tail1234.ts.net
   final String serverLanUrl; // e.g. https://homelab.local
-  final String serverCertFingerprint; // sha256 of the server certificate
+  final String serverCertFingerprint;
+
+  /// External storage pool (empty = files stay in the Docker volumes).
+  final String storageRoot;
+  final List<String> storageDisks; // sha256 of the server certificate
 
   const Config({
     required this.databaseUrl,
@@ -63,6 +67,8 @@ class Config {
     this.serverTailnetHost = '',
     this.serverLanUrl = '',
     this.serverCertFingerprint = '',
+    this.storageRoot = '',
+    this.storageDisks = const ['disk1', 'disk2'],
   });
 
   factory Config.fromEnv(Map<String, String> env) {
@@ -110,6 +116,12 @@ class Config {
       serverTailnetHost: set('SERVER_TAILNET_HOST') ?? '',
       serverLanUrl: set('SERVER_LAN_URL') ?? '',
       serverCertFingerprint: set('SERVER_CERT_FINGERPRINT') ?? '',
+      storageRoot: set('STORAGE_ROOT') ?? '',
+      storageDisks: (set('STORAGE_DISKS') ?? 'disk1,disk2')
+          .split(',')
+          .map((d) => d.trim())
+          .where((d) => d.isNotEmpty)
+          .toList(),
     );
   }
 }

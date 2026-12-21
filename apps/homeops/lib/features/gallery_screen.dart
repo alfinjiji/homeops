@@ -245,6 +245,20 @@ class _GalleryScreenState extends State<GalleryScreen> {
   }
 }
 
+/// Opens the photo/video viewer outside the gallery (the storage file list).
+Future<void> showMediaDetail(BuildContext context, ApiClient api, MediaItem item,
+        {void Function(MediaItem?)? onChanged}) =>
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _Detail(
+        api: api,
+        item: item,
+        mine: item.isPrivate || item.ownerId == api.userId,
+        onChanged: onChanged ?? (_) {},
+      ),
+    );
+
 class _Detail extends StatefulWidget {
   final ApiClient api;
   final MediaItem item;

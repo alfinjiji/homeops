@@ -36,6 +36,10 @@ Backups: see [`docs/runbooks/backup-restore.md`](docs/runbooks/backup-restore.md
 
 Phone and desktop apps can back up photos/videos to the server (shared household gallery, per-account private items), reach the server away from home through an embedded Tailscale node, and show server health and month-wise usage (CPU, memory, temperature, load, battery health, real kWh from a smart plug). See [`docs/runbooks/anywhere-access.md`](docs/runbooks/anywhere-access.md) for setup and current platform limits (`--profile anywhere`, `--profile health`).
 
+### Optional: external storage
+
+Keep photos, videos, receipts and database dumps on attached drives, combined into one pool and shown under **Server → Storage**. See [`docs/runbooks/external-storage.md`](docs/runbooks/external-storage.md). Setting it up erases the drives.
+
 ## Install the client app
 
 Get the latest build from [GitHub Releases](https://github.com/alfinjiji/homeops/releases/latest) (or `gh release download -D /tmp/homeops-release`), verify it with the included `sha256sums.txt` (`sha256sum -c sha256sums.txt`), then install for your platform. Clients connect to your server over LAN/VPN — enter its address in the **Server URL** field on the login screen before your first login (see the [setup guide](docs/setup-guide.md)).

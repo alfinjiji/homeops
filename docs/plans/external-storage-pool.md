@@ -35,7 +35,7 @@ moving the live database, non-media file uploads.
 
 ## 3. Architecture
 ### Current state (checked 2026-12-21)
-- Server the home server: `MEDIADRIVE1` 233 GB and `MEDIADRIVE2` 466 GB, both FAT32, USB (JMicron bridges).
+- The home server has `MEDIADRIVE1` 233 GB and `MEDIADRIVE2` 466 GB, both FAT32, on USB (JMicron bridges).
   `MEDIADRIVE1` holds one file, a PDF file.
 - Both are in `/etc/fstab` without `nofail`. `devmon@devmon` and CasaOS (`casaos-local-storage`) are running.
 - `mergerfs` 2.33.5 is installed. HomeOps holds 0 media items and 0 receipts, so no data migration is needed.

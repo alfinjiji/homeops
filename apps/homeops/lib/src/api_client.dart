@@ -992,6 +992,25 @@ class ApiClient {
 
   // ---- host health & usage ----
 
+  Future<StorageStatus> getStorage() async =>
+      StorageStatus.fromJson(await _request('GET', '/storage'));
+
+  Future<StorageUsage> getStorageUsage() async =>
+      StorageUsage.fromJson(await _request('GET', '/storage/usage'));
+
+  Future<StorageFilePage> getStorageFiles({String? disk, String? type, String? cursor}) async {
+    final q = <String, String>{
+      if (disk != null) 'disk': disk,
+      if (type != null) 'type': type,
+      if (cursor != null) 'cursor': cursor,
+    };
+    final path = Uri(path: '/storage/files', queryParameters: q.isEmpty ? null : q);
+    return StorageFilePage.fromJson(await _request('GET', '$path'));
+  }
+
+  Future<MediaItem> getMediaItem(String id) async =>
+      MediaItem.fromJson(await _request('GET', '/media/$id'));
+
   Future<HostHealth> getHostHealth() async =>
       HostHealth.fromJson(await _request('GET', '/server/health'));
 

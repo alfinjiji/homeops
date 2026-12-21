@@ -18,6 +18,7 @@ import 'media.dart';
 import 'notes_reminders.dart';
 import 'usage.dart';
 import 'server_handler.dart';
+import 'storage.dart';
 
 const String apiVersion = '0.1.0';
 
@@ -36,9 +37,10 @@ class HomeOpsApp {
   final MediaHandler media;
   final HostHealthHandler hostHealth;
   final UsageHandler usage;
+  final StorageHandler storage;
 
   HomeOpsApp(this.config, this.db,
-      {DockerClient? dockerClient, TailscaleClient? tailscale})
+      {DockerClient? dockerClient, TailscaleClient? tailscale, DfRunner? df})
       : auth = AuthService(db, config),
         bills = BillsHandler(db, config, AuthService(db, config)),
         grocery = GroceryHandler(db, AuthService(db, config)),
@@ -54,7 +56,8 @@ class HomeOpsApp {
             tailscale ?? _tailscaleFromConfig(config)),
         media = MediaHandler(db, config, AuthService(db, config)),
         hostHealth = HostHealthHandler(db, config, AuthService(db, config)),
-        usage = UsageHandler(db, AuthService(db, config));
+        usage = UsageHandler(db, AuthService(db, config)),
+        storage = StorageHandler(db, config, AuthService(db, config), df: df);
 
   static TailscaleClient? _tailscaleFromConfig(Config c) {
     final id = c.tailscaleClientId, secret = c.tailscaleClientSecret;
@@ -290,6 +293,13 @@ class HomeOpsApp {
         break;
       case 'dashboard':
         if (seg.length == 1 && m == 'GET') return household.dashboard(req, user);
+        break;
+      case 'storage':
+        if (seg.length == 1 && m == 'GET') return storage.status(req, user);
+        if (seg.length == 2 && m == 'GET') {
+          if (seg[1] == 'usage') return storage.usage(req, user);
+          if (seg[1] == 'files') return storage.files(req, user);
+        }
         break;
       case 'server':
         if (seg.length == 2 && seg[1] == 'hosts' && m == 'GET') {

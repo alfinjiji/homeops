@@ -1,0 +1,31 @@
+# External storage pool. Off unless infra/.env has:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.storage.yml
+# Set the drives up first: docs/runbooks/external-storage.md
+services:
+  api:
+    environment:
+      STORAGE_ROOT: /storage
+      STORAGE_DISKS: ${STORAGE_DISKS:-disk1,disk2}
+      MEDIA_DIR: /storage/pool/media
+      RECEIPTS_DIR: /storage/pool/receipts
+    volumes:
+      # The parent folder, with mounts propagated, so drives mounted or
+      # remounted after the container started are seen.
+      - type: bind
+        source: ${STORAGE_HOST_DIR:-/mnt/homeops}
+        target: /storage
+        bind:
+          propagation: rslave
+          create_host_path: false
+
+  backup:
+    environment:
+      BACKUP_DIR: /storage/pool/db-backups
+      BACKUP_MARKER: /storage/pool/.pool
+    volumes:
+      - type: bind
+        source: ${STORAGE_HOST_DIR:-/mnt/homeops}
+        target: /storage
+        bind:
+          propagation: rslave
+          create_host_path: false
