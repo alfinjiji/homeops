@@ -192,11 +192,9 @@ Scheduled:
 Clickable prototype: [`design/server-monitoring.html`](../../design/server-monitoring.html).
 
 ## 7. Implementation plan
-Each phase is one release and is useful on its own.
+**Delivery: one issue, one pull request** for the whole feature. Build in phase order. The tasks below are the checklist inside that issue, not separate issues. CI passes before merge, and the PR bumps the version once, which publishes one release.
 
-**Delivery: one task, one PR.** Each task below is one issue and one pull request. Every PR leaves `main` working and passes CI with its own tests. Only the last task of a phase (1.7, 2.6, 3.4) bumps the version, because merging a version bump publishes a release. The spike (3.1) delivers its findings as a short note in `docs/plans/`.
-
-### Phase 1 — See everything (read-only, size L, release 0.6.0)
+### Phase 1 — See everything (read-only, size L)
 | # | Task | Files/areas | Depends on | Acceptance criteria | Size |
 |---|---|---|---|---|---|
 | 1.1 | Specs, services, timers, cron, failed-unit logs into `system.json`; create group | `infra/host/` | — | File holds the section 5 fields and `schema`, mode 0640; stack still starts without it; tests pass | M |
@@ -205,9 +203,9 @@ Each phase is one release and is useful on its own.
 | 1.4 | Mounts, `group_add`, `GET /server/system`, `GET /server/tasks` | compose, `app.dart`, new `system.dart` | 1.1–1.3 | Members get 403 on tasks; missing files give `installed:false` | M |
 | 1.5 | Models, client, scrollable tabs, System tab | `server_screen.dart`, new `system_view.dart` | 1.4 | FR-1–3 and states; fits 320 px | M |
 | 1.6 | Tasks tab | new `tasks_view.dart` | 1.4 | FR-4–6; hidden for members | M |
-| 1.7 | Runbook (including volume and swap), version bump | `docs/runbooks/`, `pubspec.yaml` | 1.5, 1.6 | Upgrade steps work on the real server | S |
+| 1.7 | Runbook (including volume and swap) | `docs/runbooks/` | 1.5, 1.6 | Upgrade steps work on the real server | S |
 
-### Phase 2 — Act and be told (size M–L, release 0.7.0)
+### Phase 2 — Act and be told (size M–L)
 | # | Task | Files/areas | Depends on | Acceptance criteria | Size |
 |---|---|---|---|---|---|
 | 2.1 | Migration 006 | `migrations/` | Phase 1 | Applies to a live database | S |
@@ -215,15 +213,15 @@ Each phase is one release and is useful on its own.
 | 2.3 | `POST /server/cleanup`, job tracking, audit | `system.dart`, compose | 2.1, 2.2 | Admin only; second request gets 409 | M |
 | 2.4 | Cleanup card, confirm, result, history | `system_view.dart` | 2.3 | FR-7, FR-8 | M |
 | 2.5 | Alerts in the 1-minute tick | `workers.dart`, new `host_alerts.dart` | 2.1 | One alert per episode, closed on recovery; units already failed at first run stay quiet | M |
-| 2.6 | Runbook, version bump | docs, `pubspec.yaml` | 2.4, 2.5 | Real cleanup verified on the server | S |
+| 2.6 | Runbook | docs | 2.4, 2.5 | Real cleanup verified on the server | S |
 
-### Phase 3 — Terminal (size M, release 0.8.0)
+### Phase 3 — Terminal (size M)
 | # | Task | Files/areas | Depends on | Acceptance criteria | Size |
 |---|---|---|---|---|---|
 | 3.1 | Spike: `dartssh2` 4.5.0 in the Docker build; `xterm` 4.0.0 (last released Feb 2024) with Flutter 3.47, where the `flutter/material.dart` it imports is deprecated and the app uses `material_ui`, so check its theming and selection; WebSocket through tunnel, Tailscale and Safari under the current CSP | throwaway | — | Go or no-go, with a named replacement if a package fails | S |
 | 3.2 | Migration 007, ticket, SSH relay behind an interface with a fake, limits, audit; raise the API's `sdk` constraint to `^3.5.0` for `shelf_web_socket` 3.0.0 | `terminal.dart`, `app.dart`, `pubspec.yaml` | 3.1 | Section 5 terminal rules hold | M |
 | 3.3 | Terminal page and key row | new `terminal_screen.dart` | 3.2 | Works on Android, desktop, iPhone web app, at home and away; the native socket sends `extraHeaders`, or the tunnel proxy answers 403 | M |
-| 3.4 | `extra_hosts`, `.env.example`, runbook (use tmux for long jobs), version bump | infra, docs | 3.3 | Disabled until configured | S |
+| 3.4 | `extra_hosts`, `.env.example`, runbook (use tmux for long jobs), then the single version bump | infra, docs, `pubspec.yaml` | 3.3 | Disabled until configured | S |
 
 ## 8. Testing strategy
 | Requirements | Tests |
@@ -242,7 +240,7 @@ Manual on the server: each cleanup once, a reboot, and the terminal from a phone
 - **The terminal is the main new risk.** Someone with an admin app session and the SSH password has that account's full access, including sudo. It stays off until configured.
 - A compromised API could capture SSH passwords as they pass through, and could queue the fixed cleanups.
 - Reminders go to every household member (`workers.dart`, delivery step), so alert text names the unit and never includes log lines.
-- **Upgrade, each phase:** `git pull`, `docker compose up -d --build`, `sudo ./infra/host/install.sh`, `./web/fetch-web.sh`.
+- **Upgrade:** `git pull`, `docker compose up -d --build`, `sudo ./infra/host/install.sh`, `./web/fetch-web.sh`.
 - **Rollback:** check out the previous release and repeat. `install.sh --remove` also removes the new units. Unset `TERMINAL_SSH_HOST` to turn the terminal off.
 
 **One-time space changes (runbook text, run by hand after a backup)**
