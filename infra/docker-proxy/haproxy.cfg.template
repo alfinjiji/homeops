@@ -1,0 +1,31 @@
+# HomeOps allow-list for the Docker API, replacing the image's default template.
+# The default rules open every method under /containers to anyone who can POST,
+# which includes creating a privileged container (root on the host). Only the
+# calls HomeOps makes are allowed here; everything else is denied.
+global
+    log stdout format raw daemon "${LOG_LEVEL}"
+    maxconn 200
+
+defaults
+    mode http
+    log global
+    option httplog
+    option dontlognull
+    timeout connect 10s
+    timeout client 10m
+    timeout server 10m
+    timeout http-request 10s
+
+backend dockerbackend
+    server dockersocket $SOCKET_PATH
+
+frontend dockerfrontend
+    bind ${BIND_CONFIG}
+    # Read-only: liveness, the container list, per-container stats, disk usage.
+    http-request allow if METH_GET { path -m reg ^(/v[0-9.]+)?/(_ping|version|system/df)$ }
+    http-request allow if METH_GET { path -m reg ^(/v[0-9.]+)?/containers/json$ }
+    http-request allow if METH_GET { path -m reg ^(/v[0-9.]+)?/containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/stats$ }
+    # The only changes: start, stop and restart an existing container.
+    http-request allow if METH_POST { path -m reg ^(/v[0-9.]+)?/containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/(start|stop|restart)$ }
+    http-request deny
+    default_backend dockerbackend

@@ -7,5 +7,28 @@
 #       reverse_proxy api:8080
 #   }
 :8080 {
-	reverse_proxy api:8080
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		-Server
+	}
+
+	# The web app (installable on iPhone over the Tailscale HTTPS address).
+	redir /app /app/ 308
+	handle_path /app/* {
+		root * /srv/web/dist
+		# Only the app's own files may run. Flutter needs WebAssembly and
+		# inline styles.
+		header {
+			Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob:; worker-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+			Cache-Control "no-cache"
+		}
+		try_files {path} /index.html
+		file_server
+	}
+
+	handle {
+		reverse_proxy api:8080
+	}
 }
