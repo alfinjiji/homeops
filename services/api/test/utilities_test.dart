@@ -234,14 +234,18 @@ homeops /mnt/homeops/pool fuse.mergerfs rw 0 0
         'name': 'Late bill', 'anchor_day': 1, 'interval_months': 1,
         'expected_amount_cents': 184000, 'reminder_lead_days': [7, 1, 0],
       });
-      await runReminderTick(db);
-      await runReminderTick(db);
+      // Late in the month, both this month's and next month's occurrence have
+      // reminder times behind them. A fixed day keeps the test stable.
+      final now = DateTime.utc(today.year, today.month, 27, 12);
+      await runReminderTick(db, nowOverride: now);
+      await runReminderTick(db, nowOverride: now);
       final rows = await db.query(
-          "SELECT r.title, r.body FROM reminders r JOIN bill_occurrences o ON o.id=r.bill_occurrence_id "
-          "WHERE r.bill_id=@b AND r.scheduled_for <= now() ORDER BY o.due_date",
-          {'b': bill.$2['id']});
-      // This month's due day is the 1st, so its reminder times have passed.
-      if (today.day > 1) expect(rows, hasLength(1));
+          "SELECT bill_occurrence_id, title, body FROM reminders "
+          "WHERE bill_id=@b AND scheduled_for <= @now",
+          {'b': bill.$2['id'], 'now': now});
+      expect(rows.length, greaterThan(1));
+      expect(rows.map((r) => r['bill_occurrence_id'].toString()).toSet(),
+          hasLength(rows.length));
       for (final r in rows) {
         expect(r['body'], contains('expected INR 1840.00'));
         expect(r['body'], isNot(startsWith(' ')));
