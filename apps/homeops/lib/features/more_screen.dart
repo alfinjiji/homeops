@@ -11,6 +11,7 @@ class MoreScreen extends StatelessWidget {
   const MoreScreen({super.key, required this.onGo, this.reminderBadge = 0});
 
   static const _items = [
+    (AppScreen.utilities, 'Utilities', 'Electricity, water, broadband and waste bills'),
     (AppScreen.grocery, 'Grocery', 'Stock, expiry and barcode scanning'),
     (AppScreen.shopping, 'Shopping', 'Shared shopping list'),
     (AppScreen.reminders, 'Reminders', 'Due, upcoming and recurring'),

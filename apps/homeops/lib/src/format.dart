@@ -60,6 +60,54 @@ DateTime? parseDateTime(Object? v) {
 
 String isoDate(DateTime d) => Dates.toIsoDate(d);
 
+/// A usage amount in the unit that reads naturally: 340 MB rather than
+/// 0.34 GB, 450 Wh rather than 0.45 kWh.
+String formatAmount(double v, String unit) {
+  var value = v;
+  var u = unit;
+  if (u == 'GB') {
+    // The server counts in decimal gigabytes.
+    if (value > 0 && value < 0.001) {
+      value *= 1e6;
+      u = 'KB';
+    } else if (value > 0 && value < 1) {
+      value *= 1000;
+      u = 'MB';
+    } else if (value >= 1000) {
+      value /= 1000;
+      u = 'TB';
+    }
+  } else if (u == 'kWh' && value > 0 && value < 1) {
+    value *= 1000;
+    u = 'Wh';
+  }
+  var s = value >= 100
+      ? value.toStringAsFixed(0)
+      : value.toStringAsFixed(value >= 10 ? 1 : 2);
+  if (s.contains('.')) {
+    s = s.replaceAll(RegExp(r'0+$'), '').replaceAll(RegExp(r'\.$'), '');
+  }
+  return u.isEmpty ? s : '$s $u';
+}
+
+/// "just now", "12 s ago", "5 min ago", "3 h ago".
+String agoLabel(DateTime then, DateTime now) {
+  final s = now.difference(then).inSeconds;
+  if (s < 5) return 'just now';
+  if (s < 60) return '$s s ago';
+  if (s < 3600) return '${s ~/ 60} min ago';
+  if (s < 86400) return '${s ~/ 3600} h ago';
+  return formatDate(then);
+}
+
+/// How long a machine has been up: "3 d 4 h", "7 h 12 min", "9 min".
+String formatUptime(int seconds) {
+  final d = seconds ~/ 86400, h = seconds % 86400 ~/ 3600, m = seconds % 3600 ~/ 60;
+  if (d > 0) return '$d d $h h';
+  if (h > 0) return '$h h $m min';
+  return '$m min';
+}
+
 /// Human size: 1.2 GB, 340 MB, 12 KB.
 String formatBytes(int bytes) {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];

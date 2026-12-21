@@ -22,6 +22,10 @@ class Occurrence {
   final String? billName;
   final String? currency;
 
+  /// Units consumed as printed on the bill (kWh, kL, …).
+  final double? units;
+  final String? note;
+
   const Occurrence({
     required this.id,
     required this.billId,
@@ -35,6 +39,8 @@ class Occurrence {
     this.reference,
     this.billName,
     this.currency,
+    this.units,
+    this.note,
   });
 
   bool get isPaid => status == 'paid';
@@ -57,6 +63,8 @@ class Occurrence {
         reference: j['reference'] as String?,
         billName: j['bill_name'] as String?,
         currency: j['currency'] as String?,
+        units: _dn(j['units']),
+        note: j['note'] as String?,
       );
 }
 
@@ -90,6 +98,9 @@ class Bill {
   final LastPaid? lastPaid;
   final Occurrence? nextOccurrence;
   final List<Occurrence> history;
+  final String? unit;
+  final String? categoryId;
+  final bool isArchived;
 
   const Bill({
     required this.id,
@@ -104,6 +115,9 @@ class Bill {
     this.lastPaid,
     this.nextOccurrence,
     this.history = const [],
+    this.unit,
+    this.categoryId,
+    this.isArchived = false,
   });
 
   factory Bill.fromJson(Map<String, dynamic> j) {
@@ -128,6 +142,9 @@ class Bill {
             .toList() ??
         const <Occurrence>[];
     return Bill(
+      unit: j['unit'] as String?,
+      categoryId: j['category_id']?.toString(),
+      isArchived: j['archived_at'] != null,
       id: j['id'].toString(),
       name: j['name'].toString(),
       provider: j['provider'] as String?,
@@ -171,12 +188,14 @@ class TrendPoint {
   final String month; // yyyy-MM
   final int totalCents;
   final int count;
-  const TrendPoint({required this.month, required this.totalCents, required this.count});
+  final double? units;
+  const TrendPoint({required this.month, required this.totalCents, required this.count, this.units});
 
   factory TrendPoint.fromJson(Map<String, dynamic> j) => TrendPoint(
         month: j['month'].toString(),
         totalCents: _i(j['total_cents']) ?? 0,
         count: _i(j['count']) ?? 0,
+        units: _dn(j['units']),
       );
 }
 
@@ -365,17 +384,59 @@ class Note {
       );
 }
 
+/// One bill with when it was last paid and what is due next.
+class BillOverview {
+  final String billId;
+  final String name;
+  final String? category;
+  final String currency;
+  final String? unit;
+  final DateTime? lastPaidAt;
+  final int? lastPaidCents;
+  final double? lastUnits;
+  final DateTime? nextDue;
+  final int? nextCents;
+
+  const BillOverview({
+    required this.billId,
+    required this.name,
+    this.category,
+    this.currency = 'INR',
+    this.unit,
+    this.lastPaidAt,
+    this.lastPaidCents,
+    this.lastUnits,
+    this.nextDue,
+    this.nextCents,
+  });
+
+  factory BillOverview.fromJson(Map<String, dynamic> j) => BillOverview(
+        billId: j['bill_id'].toString(),
+        name: j['name'].toString(),
+        category: j['category'] as String?,
+        currency: (j['currency'] ?? 'INR').toString(),
+        unit: j['unit'] as String?,
+        lastPaidAt: parseDateOnly(j['last_paid_at']),
+        lastPaidCents: _i(j['last_paid_cents']),
+        lastUnits: _dn(j['last_units']),
+        nextDue: parseDateOnly(j['next_due']),
+        nextCents: _i(j['next_amount_cents']),
+      );
+}
+
 class Dashboard {
   final Map<String, int> counts;
   final List<Occurrence> upcomingBills;
   final List<Occurrence> recentPayments;
   final DateTime? today;
+  final List<BillOverview> billsOverview;
 
   const Dashboard({
     required this.counts,
     required this.upcomingBills,
     required this.recentPayments,
     this.today,
+    this.billsOverview = const [],
   });
 
   int count(String k) => counts[k] ?? 0;
@@ -390,6 +451,9 @@ class Dashboard {
           .toList(),
       recentPayments: (j['recent_payments'] as List? ?? const [])
           .map((e) => Occurrence.fromJson((e as Map).cast<String, dynamic>()))
+          .toList(),
+      billsOverview: (j['bills_overview'] as List? ?? const [])
+          .map((e) => BillOverview.fromJson((e as Map).cast<String, dynamic>()))
           .toList(),
     );
   }
@@ -462,6 +526,9 @@ class ServerService {
   final DateTime? snapshotAt;
   final bool stale;
 
+  /// Whether the server's allow-list lets this service be started or stopped.
+  final bool actionable;
+
   const ServerService({
     required this.id,
     required this.hostName,
@@ -475,6 +542,7 @@ class ServerService {
     this.memBytes,
     this.snapshotAt,
     required this.stale,
+    this.actionable = true,
   });
 
   bool get isRunning => status == 'running';
@@ -493,6 +561,7 @@ class ServerService {
         memBytes: _i(j['mem_bytes']),
         snapshotAt: parseDateTime(j['snapshot_at']),
         stale: j['stale'] == true,
+        actionable: j['actionable'] != false,
       );
 }
 

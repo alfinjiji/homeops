@@ -399,6 +399,14 @@ class ApiClient {
     return Bill.fromJson(j);
   }
 
+  /// Records a payment made earlier, including one older than the bill.
+  Future<Occurrence> recordPayment(String billId, Map<String, Object?> body) async =>
+      Occurrence.fromJson(await _request('POST', '/bills/$billId/payments', body: body));
+
+  Future<void> removePayment(String billId, String occId) async {
+    await _request('DELETE', '/bills/$billId/occurrences/$occId/payment');
+  }
+
   Future<void> archiveBill(String id) async {
     await _request('DELETE', '/bills/$id');
   }

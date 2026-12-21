@@ -358,6 +358,54 @@ class SectionLabel extends StatelessWidget {
   }
 }
 
+/// Tiles in equal columns that fill the width, with every tile in a row the
+/// same height. A short last row stretches, so no gap is left beside it.
+class StatGrid extends StatelessWidget {
+  final List<Widget> children;
+
+  /// Column counts to choose from, widest first.
+  final List<int> columns;
+  final double minTileWidth;
+  const StatGrid({
+    super.key,
+    required this.children,
+    this.columns = const [3, 2],
+    this.minTileWidth = 150,
+  });
+
+  static const _gap = 12.0;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, box) {
+        final per = columns.firstWhere(
+          (n) => (box.maxWidth - _gap * (n - 1)) / n >= minTileWidth,
+          orElse: () => 1,
+        );
+        return Column(
+          children: [
+            for (var i = 0; i < children.length; i += per) ...[
+              if (i > 0) const SizedBox(height: _gap),
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var j = i; j < i + per && j < children.length; j++) ...[
+                      if (j > i) const SizedBox(width: _gap),
+                      Expanded(child: children[j]),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
 /// Card holding rows separated by hairline dividers.
 class GroupCard extends StatelessWidget {
   final List<Widget> children;

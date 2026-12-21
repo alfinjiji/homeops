@@ -18,6 +18,7 @@ import 'features/server_screen.dart';
 import 'features/settings_screen.dart';
 import 'features/shopping_screen.dart';
 import 'features/sync_screen.dart';
+import 'features/utilities_screen.dart';
 import 'features/update_banner.dart';
 import 'src/api_client.dart';
 import 'src/cache_store.dart';
@@ -383,6 +384,8 @@ class _AppShellState extends State<AppShell> {
           billId: id,
           onBack: () => _go(AppScreen.bills),
         );
+      case AppScreen.utilities:
+        return UtilitiesScreen(api: widget.api, onOpenBill: _openBill);
       case AppScreen.grocery:
         return GroceryScreen(api: widget.api);
       case AppScreen.shopping:
@@ -435,6 +438,7 @@ class _AppShellState extends State<AppShell> {
   /// Where "back" leads from a screen that is not a top-level tab.
   AppScreen? get _parent => switch (_screen) {
     AppScreen.billDetail => AppScreen.bills,
+    AppScreen.utilities ||
     AppScreen.grocery ||
     AppScreen.shopping ||
     AppScreen.reminders ||
@@ -632,6 +636,7 @@ class _DesktopSidebar extends StatelessWidget {
   static const _household = [
     AppScreen.dashboard,
     AppScreen.bills,
+    AppScreen.utilities,
     AppScreen.grocery,
     AppScreen.shopping,
     AppScreen.reminders,

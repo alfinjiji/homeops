@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../src/api_client.dart';
 import '../src/format.dart';
+import '../src/live.dart';
 import '../src/models.dart';
 import '../src/theme.dart';
 import '../src/widgets.dart';
@@ -24,44 +27,36 @@ class ServicesView extends StatefulWidget {
 }
 
 class _ServicesViewState extends State<ServicesView> {
-  late Future<_ServerData> _future;
   String? _busyService;
+  Future<void> Function()? _refresh;
 
   bool get _isAdmin => widget.api.userRole == 'admin';
 
-  @override
-  void initState() {
-    super.initState();
-    _load();
+  Future<_ServerData> _load() async {
+    final results = await Future.wait<dynamic>([
+      widget.api.getServerHosts(),
+      widget.api.getServerServices(),
+    ]);
+    return _ServerData(
+      results[0] as List<ServerHost>,
+      results[1] as List<ServerService>,
+    );
   }
-
-  void _load() {
-    _future = () async {
-      final results = await Future.wait<dynamic>([
-        widget.api.getServerHosts(),
-        widget.api.getServerServices(),
-      ]);
-      return _ServerData(
-        results[0] as List<ServerHost>,
-        results[1] as List<ServerService>,
-      );
-    }();
-  }
-
-  void _reload() => setState(_load);
 
   @override
   Widget build(BuildContext context) {
-    return AsyncBody<_ServerData>(
-      future: _future,
-      isEmpty: (d) => d.services.isEmpty,
-      empty: const EmptyState(
-        icon: Icons.dns_outlined,
-        title: 'No server snapshots yet',
-        message: 'The API polls Docker every 30 seconds via docker-socket-proxy. If this stays empty, check DOCKER_API_URL and the proxy service.',
-      ),
-      onRetry: _reload,
-      builder: (context, data) {
+    return LiveBuilder<_ServerData>(
+      load: _load,
+      interval: const Duration(seconds: 10),
+      builder: (context, data, live) {
+        _refresh = live.refresh;
+        if (data.services.isEmpty) {
+          return const EmptyState(
+            icon: Icons.dns_outlined,
+            title: 'No server snapshots yet',
+            message: 'The API checks Docker every 15 seconds via docker-socket-proxy. If this stays empty, check DOCKER_API_URL and the proxy service.',
+          );
+        }
         final anyStale =
             data.services.any((s) => s.stale) || data.hosts.any((h) => h.stale);
         final byHost = <String, List<ServerService>>{};
@@ -69,16 +64,20 @@ class _ServicesViewState extends State<ServicesView> {
           byHost.putIfAbsent(s.hostName, () => []).add(s);
         }
         final down = data.services.where((s) => s.isDown).length;
+        final locked = data.services.where((s) => !s.actionable).length;
         return PageList(
           children: [
             PageHeader(
               title: 'Services',
-              subtitle: _isAdmin
-                  ? 'Docker services on your host. Actions are admin-only and audited.'
-                  : 'Docker services on your host (read-only for members).',
+              subtitle: [
+                live.error != null
+                    ? 'Connection lost · last update ${agoLabel(live.updatedAt, DateTime.now())}'
+                    : 'Live · Docker services on your host',
+                if (!_isAdmin) 'read-only for members',
+              ].join(' · '),
               actions: [
                 IconButton.outlined(
-                  onPressed: _reload,
+                  onPressed: live.refresh,
                   tooltip: 'Refresh',
                   icon: const Icon(Icons.refresh),
                 ),
@@ -109,6 +108,20 @@ class _ServicesViewState extends State<ServicesView> {
                   title: const Text('Snapshot is stale'),
                   subtitle: const Text(
                     'The poller has not reported recently — docker-socket-proxy or the API may be down. Showing the last known state.',
+                  ),
+                ),
+              ),
+            ],
+            if (_isAdmin && locked > 0) ...[
+              const SizedBox(height: 12),
+              Card(
+                child: ListTile(
+                  leading: IconBadge(Icons.lock_outline, color: context.colors.info),
+                  title: Text(locked == data.services.length
+                      ? 'Start, stop and restart are turned off'
+                      : '$locked services cannot be controlled from here'),
+                  subtitle: const Text(
+                    'To allow them, list their names in DOCKER_ALLOW_LIST in infra/.env on the server, then run docker compose up -d.',
                   ),
                 ),
               ),
@@ -181,12 +194,10 @@ class _ServicesViewState extends State<ServicesView> {
                     if (s.cpuPercent != null)
                       '${s.cpuPercent!.toStringAsFixed(0)}% CPU',
                     if (memLabel != null) memLabel,
-                    if (s.snapshotAt != null)
-                      'snapshot ${formatDate(s.snapshotAt)}',
                   ].join(' · '),
                   style: context.caption,
                 ),
-                if (_isAdmin) ...[
+                if (_isAdmin && s.actionable) ...[
                   const SizedBox(height: 8),
                   Wrap(
                     spacing: 8,
@@ -304,7 +315,7 @@ class _ServicesViewState extends State<ServicesView> {
     } finally {
       if (mounted) {
         setState(() => _busyService = null);
-        _reload();
+        unawaited(_refresh?.call() ?? Future.value());
       }
     }
   }

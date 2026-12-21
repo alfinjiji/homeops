@@ -147,8 +147,19 @@ class DiskInfo {
   final String mount;
   final int usedBytes;
   final int totalBytes;
-  const DiskInfo(this.mount, this.usedBytes, this.totalBytes);
+  final String? device;
+
+  /// system | external | internal
+  final String? kind;
+  const DiskInfo(this.mount, this.usedBytes, this.totalBytes, {this.device, this.kind});
   double get fraction => totalBytes == 0 ? 0 : usedBytes / totalBytes;
+
+  String get title => switch (kind) {
+        'system' => 'System drive',
+        'external' => 'External drive',
+        'internal' => 'Internal drive',
+        _ => mount,
+      };
 }
 
 class HealthSample {
@@ -176,7 +187,18 @@ class HealthSample {
     this.tempC,
     this.battery,
     this.disks = const [],
+    this.uptimeSeconds,
+    this.netRxBps,
+    this.netTxBps,
+    this.powerW,
+    this.powerSource,
   });
+  final int? uptimeSeconds;
+  final double? netRxBps, netTxBps;
+  final double? powerW;
+
+  /// battery (whole machine) | processor (CPU and memory only)
+  final String? powerSource;
 
   factory HealthSample.fromJson(Map<String, dynamic> j) => HealthSample(
         ts: _t(j['ts']) ?? DateTime.now(),
@@ -194,8 +216,89 @@ class HealthSample {
             : null,
         disks: [
           for (final d in (j['disks'] as List? ?? const []))
-            DiskInfo((d as Map)['mount'].toString(), _i(d['used_bytes']) ?? 0, _i(d['total_bytes']) ?? 0)
+            DiskInfo((d as Map)['mount'].toString(), _i(d['used_bytes']) ?? 0, _i(d['total_bytes']) ?? 0,
+                device: d['device']?.toString(), kind: d['kind']?.toString())
         ],
+        uptimeSeconds: _i(j['uptime_s']),
+        netRxBps: _d(j['net_rx_bps']),
+        netTxBps: _d(j['net_tx_bps']),
+        powerW: _d(j['power_w']),
+        powerSource: j['power_source']?.toString(),
+      );
+}
+
+/// SMART health of one physical drive.
+class DriveHealth {
+  final String device;
+  final String? model;
+  final int? sizeBytes;
+  final String health; // ok | warning | failing | unknown
+  final double? tempC;
+  final int? powerOnHours;
+  final int? reallocated;
+  final int? pending;
+  const DriveHealth({
+    required this.device,
+    this.model,
+    this.sizeBytes,
+    this.health = 'unknown',
+    this.tempC,
+    this.powerOnHours,
+    this.reallocated,
+    this.pending,
+  });
+
+  factory DriveHealth.fromJson(Map<String, dynamic> j) => DriveHealth(
+        device: j['device'].toString(),
+        model: j['model']?.toString(),
+        sizeBytes: _i(j['size_bytes']),
+        health: j['health']?.toString() ?? 'unknown',
+        tempC: _d(j['temp_c']),
+        powerOnHours: _i(j['power_on_hours']),
+        reallocated: _i(j['reallocated']),
+        pending: _i(j['pending']),
+      );
+}
+
+/// The nightly database backup.
+class BackupStatus {
+  final bool? scheduled;
+  final DateTime? lastRun;
+  final DateTime? nextRun;
+  final String? result;
+  final DateTime? fileAt;
+  final int? fileBytes;
+  final int files;
+  const BackupStatus({this.scheduled, this.lastRun, this.nextRun, this.result, this.fileAt, this.fileBytes, this.files = 0});
+
+  factory BackupStatus.fromJson(Map<String, dynamic> j) => BackupStatus(
+        scheduled: j['scheduled'] as bool?,
+        lastRun: _t(j['last_run'])?.toLocal(),
+        nextRun: _t(j['next_run'])?.toLocal(),
+        result: j['result']?.toString(),
+        fileAt: _t(j['file_at'])?.toLocal(),
+        fileBytes: _i(j['file_bytes']),
+        files: _i(j['files']) ?? 0,
+      );
+}
+
+/// How the server is reached away from home.
+class RemoteAccess {
+  final String? state;
+  final bool? online;
+  final String? dnsName;
+  final String? tailnetUrl;
+  final String? lanUrl;
+  final int pairedDevices;
+  const RemoteAccess({this.state, this.online, this.dnsName, this.tailnetUrl, this.lanUrl, this.pairedDevices = 0});
+
+  factory RemoteAccess.fromJson(Map<String, dynamic> j) => RemoteAccess(
+        state: j['state']?.toString(),
+        online: j['online'] as bool?,
+        dnsName: j['dns_name']?.toString(),
+        tailnetUrl: j['tailnet_url']?.toString(),
+        lanUrl: j['lan_url']?.toString(),
+        pairedDevices: _i(j['paired_devices']) ?? 0,
       );
 }
 
@@ -204,11 +307,42 @@ class HostHealth {
   final HealthSample? latest;
   final List<double> cpuSeries;
   final List<double> loadSeries;
-  const HostHealth(this.hostName, this.latest, this.cpuSeries, this.loadSeries);
+  final List<double> memSeries, tempSeries, netSeries, powerSeries;
+  final List<DriveHealth> drives;
+  final BackupStatus? backup;
+  final RemoteAccess? remote;
+
+  const HostHealth(
+    this.hostName,
+    this.latest,
+    this.cpuSeries,
+    this.loadSeries, {
+    this.memSeries = const [],
+    this.tempSeries = const [],
+    this.netSeries = const [],
+    this.powerSeries = const [],
+    this.drives = const [],
+    this.backup,
+    this.remote,
+  });
 
   factory HostHealth.fromJson(Map<String, dynamic> j) {
     final series = (j['series'] as List? ?? const []).cast<Map>();
+    List<double> points(String key) => [
+          for (final s in series)
+            if (_d(s[key]) != null) _d(s[key])!
+        ];
     return HostHealth(
+      memSeries: points('mem_used_bytes'),
+      tempSeries: points('temp_c'),
+      netSeries: points('net_bps'),
+      powerSeries: points('power_w'),
+      drives: [
+        for (final d in (j['drives'] as List? ?? const []))
+          DriveHealth.fromJson((d as Map).cast<String, dynamic>())
+      ],
+      backup: j['backup'] is Map ? BackupStatus.fromJson((j['backup'] as Map).cast<String, dynamic>()) : null,
+      remote: j['remote'] is Map ? RemoteAccess.fromJson((j['remote'] as Map).cast<String, dynamic>()) : null,
       (j['host'] as Map?)?['name']?.toString(),
       j['latest'] is Map ? HealthSample.fromJson((j['latest'] as Map).cast<String, dynamic>()) : null,
       [for (final s in series) if (_d(s['cpu_pct']) != null) _d(s['cpu_pct'])!],
@@ -249,7 +383,7 @@ class UsageMetric {
   final String key;
   final String name;
   final String unit;
-  final String source; // plug | net_counters | storage | bills | manual
+  final String source; // plug | server_power | net_counters | storage | bills | manual
   final int cycleDay;
   final int historyMonths;
   final double? alertThreshold;
@@ -278,8 +412,9 @@ class UsageMetric {
   /// Where the numbers come from, in words.
   String get sourceLabel => switch (source) {
         'plug' => 'Smart plug · real kWh',
-        'net_counters' => 'Server network counters',
-        'storage' => 'Media library growth',
+        'server_power' => 'The server’s processor sensor, not the whole house',
+        'net_counters' => 'All network traffic in and out of the server',
+        'storage' => 'New photos, videos and receipts',
         'bills' => 'From your HomeOps bills',
         _ => 'Manual readings',
       };
