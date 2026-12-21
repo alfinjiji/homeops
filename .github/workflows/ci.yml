@@ -110,6 +110,28 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  # iOS compiles and the app starts on the home network; the away-from-home
+  # tunnel is not built for iOS yet. Unsigned: no Apple account needed.
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Build iOS (no codesign)
+        working-directory: apps/homeops
+        run: |
+          flutter pub get
+          flutter build ios --release --no-codesign
+          cd build/ios/iphoneos && mkdir Payload && cp -R Runner.app Payload/ && zip -qry homeops-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: homeops-ios-unsigned
+          path: apps/homeops/build/ios/iphoneos/homeops-unsigned.ipa
+          if-no-files-found: error
+
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -136,6 +158,23 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-${{ runner.os }}-${{ hashFiles('apps/homeops/android/**/*.gradle.kts', 'apps/homeops/android/**/gradle-wrapper.properties', 'apps/homeops/pubspec.lock') }}
           restore-keys: gradle-${{ runner.os }}-
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: native/homeops-net/go.mod
+          cache-dependency-path: native/homeops-net/go.sum
+      # Embedded Tailscale node for the app (see docs/runbooks/anywhere-access.md).
+      - name: Build tunnel library (gomobile, arm64)
+        working-directory: native/homeops-net
+        run: |
+          NDK=28.2.13676358
+          sdkmanager --install "ndk;$NDK" >/dev/null
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK"
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          gomobile init
+          mkdir -p ../../apps/homeops/android/app/libs
+          gomobile bind -target=android/arm64 -androidapi 24 -ldflags="-s -w" \
+            -o ../../apps/homeops/android/app/libs/homeopsnet.aar ./mobile
+          ls -la ../../apps/homeops/android/app/libs
       # One ABI is enough to prove the app builds; releases build them all.
       - name: Build Android APK (arm64)
         working-directory: apps/homeops

@@ -87,7 +87,14 @@ class _HomeOpsRootState extends State<HomeOpsRoot> {
     NetBridge bridge = const UnavailableNetBridge();
     try {
       final dir = await getApplicationSupportDirectory();
-      bridge = ProcessNetBridge.bundled('${dir.path}${Platform.pathSeparator}tailnet') ?? bridge;
+      final state = '${dir.path}${Platform.pathSeparator}tailnet';
+      if (Platform.isAndroid) {
+        final b = AndroidNetBridge(stateDir: state);
+        await b.init();
+        bridge = b;
+      } else {
+        bridge = ProcessNetBridge.bundled(state) ?? bridge;
+      }
     } catch (_) {}
     final resolver = RouteResolver(api: api, bridge: bridge, deviceName: _deviceName());
     if (fresh != null) {

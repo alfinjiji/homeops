@@ -102,6 +102,23 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-${{ runner.os }}-${{ hashFiles('apps/homeops/android/**/*.gradle.kts', 'apps/homeops/android/**/gradle-wrapper.properties', 'apps/homeops/pubspec.lock') }}
           restore-keys: gradle-${{ runner.os }}-
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: native/homeops-net/go.mod
+          cache-dependency-path: native/homeops-net/go.sum
+      # Embedded Tailscale node for the app (see docs/runbooks/anywhere-access.md).
+      - name: Build tunnel library (gomobile, arm64)
+        working-directory: native/homeops-net
+        run: |
+          NDK=28.2.13676358
+          sdkmanager --install "ndk;$NDK" >/dev/null
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK"
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          gomobile init
+          mkdir -p ../../apps/homeops/android/app/libs
+          gomobile bind -target=android/arm64 -androidapi 24 -ldflags="-s -w" \
+            -o ../../apps/homeops/android/app/libs/homeopsnet.aar ./mobile
+          ls -la ../../apps/homeops/android/app/libs
       - name: Build APK
         working-directory: apps/homeops
         run: |

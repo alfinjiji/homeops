@@ -31,8 +31,8 @@ does not answer, so nothing changes while you are home.
 | Platform | Away-from-home tunnel |
 |---|---|
 | Linux / Windows / macOS | Works when `homeops-net` sits next to the app executable (build: `cd native/homeops-net && go build`). Packaging it into the release bundles is a follow-up. |
-| Android | **Not built yet.** Needs `homeops-net` compiled as an Android library (gomobile) and a platform channel; until then Android works on the home network (and over any VPN the user already runs). |
-| iOS | Out of scope for now. |
+| Android | The same tunnel code is built into the APK as `homeopsnet.aar` (`gomobile bind`, arm64 only) and reached over a platform channel. A foreground-service notification is shown only while a backup runs. **Needs an on-device test** (tailnet join, upload over mobile data, battery). On non-arm64 devices or a build without the library, the app falls back to the home network or any VPN you already run, e.g. the Tailscale app. |
+| iOS | CI builds an **unsigned** `.ipa` (`flutter build ios --no-codesign`); it works on the home network while the app is open. No away-from-home tunnel and no background sync on iOS yet; installing on a device needs your own Apple signing. |
 
 Not implemented yet: certificate pinning from `SERVER_CERT_FINGERPRINT`
 (the value is carried in the QR but not enforced), revoking a device from the

@@ -69,6 +69,10 @@ android {
 }
 
 dependencies {
+    // Embedded Tailscale node built by `gomobile bind` (see native/homeops-net).
+    // Optional: without it the app builds and the tunnel reports unavailable.
+    val homeopsnet = file("libs/homeopsnet.aar")
+    if (homeopsnet.exists()) implementation(files(homeopsnet))
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }
 
