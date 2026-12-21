@@ -5,7 +5,7 @@ import '../src/format.dart';
 import '../src/models_media.dart';
 import '../src/theme.dart';
 import '../src/widgets.dart';
-import 'gallery_screen.dart';
+import 'media_viewer.dart';
 
 typedef _Data = (StorageStatus, StorageUsage?);
 

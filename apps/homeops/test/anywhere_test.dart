@@ -135,7 +135,8 @@ class FakeMediaApi extends ApiClient {
   Future<Set<String>> verifyMedia(List<String> hashes) async => hashes.where(stored.contains).toSet();
 
   @override
-  Future<MediaPage> getMediaPage({String? cursor, String? folder, int limit = 60}) async =>
+  Future<MediaPage> getMediaPage(
+          {String? cursor, String? folder, String? kind, bool mine = false, int limit = 60}) async =>
       MediaPage(library, null);
 
   @override
