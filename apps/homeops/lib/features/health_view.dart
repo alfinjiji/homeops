@@ -235,7 +235,9 @@ class _DiskRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final free = d.totalBytes - d.usedBytes;
-    return Padding(
+    // The system drive opens the System tab, which shows what fills it.
+    final tabs = d.mount == '/' ? DefaultTabController.maybeOf(context) : null;
+    final row = Padding(
       padding: const EdgeInsets.all(16),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
@@ -244,6 +246,8 @@ class _DiskRow extends StatelessWidget {
                   style: const TextStyle(fontWeight: FontWeight.w600))),
           Text('${(d.fraction * 100).toStringAsFixed(0)}% used',
               style: context.caption),
+          if (tabs != null)
+            Icon(Icons.chevron_right, size: 18, color: context.colors.muted),
         ]),
         const SizedBox(height: 2),
         Text(
@@ -258,6 +262,7 @@ class _DiskRow extends StatelessWidget {
         LinearProgressIndicator(value: d.fraction, color: color),
       ]),
     );
+    return tabs == null ? row : InkWell(onTap: () => tabs.animateTo(1), child: row);
   }
 }
 

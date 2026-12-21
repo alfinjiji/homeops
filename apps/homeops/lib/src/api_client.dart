@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'cache_store.dart';
 import 'models.dart';
 import 'models_media.dart';
+import 'models_system.dart';
 import 'web_store_stub.dart' if (dart.library.js_interop) 'web_store.dart';
 
 abstract class TokenStore {
@@ -802,6 +803,24 @@ class ApiClient {
     return (j['items'] as List? ?? const [])
         .map((e) => ServerHost.fromJson((e as Map).cast<String, dynamic>()))
         .toList();
+  }
+
+  Future<SystemInfo> getSystem() async {
+    try {
+      return SystemInfo.fromJson(await _request('GET', '/server/system'));
+    } on ApiException catch (e) {
+      if (e.status == 404) return const SystemInfo(supported: false);
+      rethrow;
+    }
+  }
+
+  Future<TasksInfo> getTasks() async {
+    try {
+      return TasksInfo.fromJson(await _request('GET', '/server/tasks'));
+    } on ApiException catch (e) {
+      if (e.status == 404) return const TasksInfo(supported: false);
+      rethrow;
+    }
   }
 
   Future<List<ServerService>> getServerServices() async {

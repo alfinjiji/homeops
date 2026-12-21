@@ -10,6 +10,8 @@ import '../src/theme.dart';
 import '../src/widgets.dart';
 import 'health_view.dart';
 import 'storage_view.dart';
+import 'system_view.dart';
+import 'tasks_view.dart';
 import 'usage_view.dart';
 
 class _ServerData {
@@ -321,36 +323,35 @@ class _ServicesViewState extends State<ServicesView> {
   }
 }
 
-/// Home server: live health, month-wise usage, and the Docker services.
+/// Home server: live health, the system drive, what is running (admins), the
+/// Docker services, month-wise usage and storage.
 class ServerScreen extends StatelessWidget {
   final ApiClient api;
   const ServerScreen({super.key, required this.api});
 
   @override
   Widget build(BuildContext context) {
+    final admin = api.userRole == 'admin';
+    final tabs = <(String, Widget)>[
+      ('Health', HealthView(api: api)),
+      ('System', SystemView(api: api)),
+      if (admin) ('Tasks', TasksView(api: api)),
+      ('Services', ServicesView(api: api)),
+      ('Usage', UsageView(api: api)),
+      ('Storage', StorageView(api: api)),
+    ];
     return DefaultTabController(
-      length: 4,
+      length: tabs.length,
       child: Column(
         children: [
-          const TabBar(
-            // Keeps all four names whole on a 320 px phone.
-            labelPadding: EdgeInsets.symmetric(horizontal: 4),
-            tabs: [
-              Tab(text: 'Health'),
-              Tab(text: 'Usage'),
-              Tab(text: 'Services'),
-              Tab(text: 'Storage'),
-            ],
+          TabBar(
+            // Scrolls, so every name stays whole on a narrow phone.
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
+            tabs: [for (final (name, _) in tabs) Tab(text: name)],
           ),
           Expanded(
-            child: TabBarView(
-              children: [
-                HealthView(api: api),
-                UsageView(api: api),
-                ServicesView(api: api),
-                StorageView(api: api),
-              ],
-            ),
+            child: TabBarView(children: [for (final (_, view) in tabs) view]),
           ),
         ],
       ),

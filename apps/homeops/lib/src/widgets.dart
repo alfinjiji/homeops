@@ -467,6 +467,9 @@ class EmptyState extends StatelessWidget {
   final VoidCallback? onAction;
   final String? secondaryLabel;
   final VoidCallback? onSecondary;
+
+  /// Shown under the message, such as a command to run.
+  final Widget? extra;
   const EmptyState({
     super.key,
     required this.icon,
@@ -476,6 +479,7 @@ class EmptyState extends StatelessWidget {
     this.onAction,
     this.secondaryLabel,
     this.onSecondary,
+    this.extra,
   });
 
   @override
@@ -499,6 +503,7 @@ class EmptyState extends StatelessWidget {
           Text(message,
               textAlign: TextAlign.center,
               style: TextStyle(color: context.colors.muted, height: 1.4)),
+          if (extra != null) ...[const SizedBox(height: 16), extra!],
           if (actionLabel != null && onAction != null) ...[
             const SizedBox(height: 20),
             FilledButton(onPressed: onAction, child: Text(actionLabel!)),
