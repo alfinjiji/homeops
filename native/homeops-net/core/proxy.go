@@ -1,7 +1,7 @@
-// Package main is homeops-net: an embedded Tailscale node (tsnet) that exposes
-// the HomeOps server on a loopback port for the app. It joins the tailnet by
+// Package core is the shared tunnel code: a tsnet node plus a token-protected
+// loopback reverse proxy to the HomeOps server. The app joins the tailnet by
 // itself, so no Tailscale app or system VPN is needed on the device.
-package main
+package core
 
 import (
 	"context"

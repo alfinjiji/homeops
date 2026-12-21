@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
 import '../api_client.dart';
@@ -79,6 +80,9 @@ abstract class NetBridge {
   Future<NetEndpoint?> start({required String tailnetHost, String? authKey, required String deviceName});
 
   Future<void> stop();
+
+  /// Android: hold a foreground service while a backup runs. No-op elsewhere.
+  Future<void> keepAlive(bool on);
 }
 
 class UnavailableNetBridge implements NetBridge {
@@ -89,6 +93,8 @@ class UnavailableNetBridge implements NetBridge {
   Future<NetEndpoint?> start({required String tailnetHost, String? authKey, required String deviceName}) async => null;
   @override
   Future<void> stop() async {}
+  @override
+  Future<void> keepAlive(bool on) async {}
 }
 
 /// Runs the bundled `homeops-net` helper (Go, tsnet) next to the app. Used on
@@ -146,6 +152,64 @@ class ProcessNetBridge implements NetBridge {
     _proc?.kill();
     _proc = null;
     _endpoint = null;
+  }
+
+  @override
+  Future<void> keepAlive(bool on) async {}
+}
+
+/// Android: the tsnet library (homeopsnet.aar) lives in the app process and is
+/// reached over a platform channel. Reports unavailable when the library was not
+/// bundled (e.g. a build without the gomobile step, or a non-arm64 device).
+class AndroidNetBridge implements NetBridge {
+  final String stateDir;
+  final MethodChannel _ch;
+  bool _available = false;
+
+  AndroidNetBridge({required this.stateDir, MethodChannel? channel})
+      : _ch = channel ?? const MethodChannel('app.homeops/net');
+
+  /// Call once before use; fills [available].
+  Future<void> init() async {
+    try {
+      _available = await _ch.invokeMethod<bool>('available') ?? false;
+    } on PlatformException {
+      _available = false;
+    } on MissingPluginException {
+      _available = false;
+    }
+  }
+
+  @override
+  bool get available => _available;
+
+  @override
+  Future<NetEndpoint?> start({required String tailnetHost, String? authKey, required String deviceName}) async {
+    if (!_available) return null;
+    final json = await _ch.invokeMethod<String>('start', {
+      'stateDir': stateDir,
+      'hostname': deviceName,
+      'authKey': authKey ?? '',
+      'target': '$tailnetHost:443',
+    });
+    if (json == null) return null;
+    final j = jsonDecode(json) as Map;
+    return NetEndpoint('http://${j['listen']}', {'x-homeops-net-token': j['token'].toString()});
+  }
+
+  @override
+  Future<void> stop() async {
+    if (_available) await _ch.invokeMethod<void>('stop');
+  }
+
+  @override
+  Future<void> keepAlive(bool on) async {
+    if (!_available) return;
+    try {
+      await _ch.invokeMethod<void>('keepAlive', {'on': on});
+    } on PlatformException {
+      // A missing notification permission must never break a backup.
+    }
   }
 }
 

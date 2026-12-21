@@ -129,6 +129,7 @@ class SyncController extends ChangeNotifier {
         return;
       }
       phase = SyncPhase.syncing;
+      unawaited(resolver?.bridge.keepAlive(true) ?? Future<void>.value());
       message = route == SyncRoute.tunnel ? 'Backing up over the internet' : 'Backing up on home network';
       _notify();
       final engine = SyncEngine(api, source, store);
@@ -172,6 +173,8 @@ class SyncController extends ChangeNotifier {
     } catch (e) {
       phase = SyncPhase.idle;
       message = 'Sync failed: $e';
+    } finally {
+      unawaited(resolver?.bridge.keepAlive(false) ?? Future<void>.value());
     }
     _notify();
   }

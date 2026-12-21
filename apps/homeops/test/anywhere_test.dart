@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,6 +21,7 @@ import 'package:homeops/src/sync/sync_engine.dart';
 import 'package:homeops/src/sync/sync_models.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 // ---------------------------------------------------------------- fakes
@@ -181,6 +181,12 @@ class FakeBridge implements NetBridge {
 
   @override
   Future<void> stop() async {}
+  @override
+  Future<void> keepAlive(bool on) async {
+    alive.add(on);
+  }
+
+  final alive = <bool>[];
 }
 
 MediaItem item(String id, {bool priv = false, String owner = 'u1', bool video = false}) => MediaItem(
@@ -334,6 +340,27 @@ void main() {
       c.dispose();
     });
 
+    test('holds the Android keep-alive only while a sync runs', () async {
+      final src = MemSource()..put('/DCIM/a.jpg', [1, 2, 3]);
+      final api = FakeMediaApi();
+      final bridge = FakeBridge(null);
+      final c = SyncController(
+        api: api,
+        source: src,
+        conditions: FakeConditions(),
+        resolver: RouteResolver(
+          api: api,
+          bridge: bridge,
+          deviceName: 't',
+          probeClient: MockClient((req) async => http.Response('{}', 200)),
+        ),
+      );
+      await c.update(const SyncSettings(folders: ['/DCIM']));
+      await c.syncNow();
+      expect(bridge.alive, [true, false]);
+      c.dispose();
+    });
+
     test('free-up after backup only runs when enabled', () async {
       final src = MemSource()..put('/DCIM/a.jpg', [1, 2, 3]);
       final api = FakeMediaApi();
@@ -349,6 +376,58 @@ void main() {
       expect(src2.deleted, ['/DCIM/z.jpg']);
       c.dispose();
       c2.dispose();
+    });
+  });
+
+  group('AndroidNetBridge', () {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const ch = MethodChannel('app.homeops/net');
+    final calls = <MethodCall>[];
+    void mock(Future<Object?> Function(MethodCall) h) {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(ch, (c) {
+        calls.add(c);
+        return h(c);
+      });
+      addTearDown(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(ch, null));
+    }
+
+    test('unavailable when the library is not bundled', () async {
+      calls.clear();
+      mock((c) async => c.method == 'available' ? false : null);
+      final b = AndroidNetBridge(stateDir: '/s');
+      await b.init();
+      expect(b.available, isFalse);
+      expect(await b.start(tailnetHost: 'h.ts.net', deviceName: 'p'), isNull);
+      expect(calls.map((c) => c.method), ['available']);
+    });
+
+    test('start passes the target on :443 and parses the endpoint', () async {
+      calls.clear();
+      mock((c) async => switch (c.method) {
+            'available' => true,
+            'start' => '{"listen":"127.0.0.1:4242","token":"t0k"}',
+            _ => null,
+          });
+      final b = AndroidNetBridge(stateDir: '/s');
+      await b.init();
+      final ep = await b.start(tailnetHost: 'h.ts.net', authKey: 'k', deviceName: 'pixel');
+      expect(ep!.baseUrl, 'http://127.0.0.1:4242');
+      expect(ep.headers['x-homeops-net-token'], 't0k');
+      final args = calls.last.arguments as Map;
+      expect(args['target'], 'h.ts.net:443');
+      expect(args['authKey'], 'k');
+      await b.keepAlive(true);
+      expect(calls.last.method, 'keepAlive');
+    });
+
+    test('a failing foreground service never breaks a backup', () async {
+      mock((c) async {
+        if (c.method == 'available') return true;
+        throw PlatformException(code: 'x');
+      });
+      final b = AndroidNetBridge(stateDir: '/s');
+      await b.init();
+      await b.keepAlive(true); // must not throw
     });
   });
 
