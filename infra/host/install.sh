@@ -1,30 +1,58 @@
 #!/usr/bin/env bash
-# Installs the host status collector used by Server → Health: drive health,
-# processor power, backup and remote-access status. Optional.
+# Installs the host scripts behind the app's Server screen: drive health, power,
+# backup and remote-access status (Health), and specs, services, scheduled jobs
+# and drive use (System and Tasks). Optional.
 #
 #   sudo ./install.sh             # install or update
 #   sudo ./install.sh --remove
 #
-# The script is copied to a root-owned folder, so changes to this repository
+# The scripts are copied to a root-owned folder, so changes to this repository
 # never run as root until you run this again.
 set -euo pipefail
 ((EUID == 0)) || { echo "run with sudo" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
 
+group=homeops-read
+# The API container joins this group to read the reports. If you change it, set
+# HOMEOPS_GID to the same number in infra/.env.
+gid=${HOMEOPS_GID:-7420}
+services=(homeops-hostinfo homeops-report)
+timers=(homeops-hostinfo.timer homeops-report.timer)
+
 if [[ ${1:-} == --remove ]]; then
-  systemctl disable --now homeops-hostinfo.timer 2>/dev/null || true
-  rm -f /etc/systemd/system/homeops-hostinfo.{service,timer}
+  systemctl disable --now "${timers[@]}" 2>/dev/null || true
+  for s in "${services[@]}"; do
+    rm -f "/etc/systemd/system/$s".{service,timer,path}
+  done
+  rm -f /etc/tmpfiles.d/homeops.conf
   rm -rf /usr/local/lib/homeops /var/lib/homeops
+  groupdel "$group" 2>/dev/null || true
   systemctl daemon-reload
   echo "Removed."
   exit 0
 fi
 
 command -v smartctl >/dev/null || echo "note: install smartmontools for drive health (sudo apt install smartmontools)"
+
+if ! getent group "$group" >/dev/null; then
+  groupadd --system --gid "$gid" "$group"
+elif [[ $(getent group "$group" | cut -d: -f3) != "$gid" ]]; then
+  groupmod --gid "$gid" "$group"
+fi
+
+cat > /etc/tmpfiles.d/homeops.conf <<CONF
+d /var/lib/homeops 0755 root root -
+CONF
+systemd-tmpfiles --create /etc/tmpfiles.d/homeops.conf
+
 install -d -m 755 /usr/local/lib/homeops
-install -m 755 "$here/homeops-hostinfo" /usr/local/lib/homeops/
-install -m 644 "$here/homeops-hostinfo.service" "$here/homeops-hostinfo.timer" /etc/systemd/system/
+install -m 755 "$here/homeops-hostinfo" "$here/homeops-upkeep" /usr/local/lib/homeops/
+for s in "${services[@]}"; do
+  install -m 644 "$here/$s".{service,timer} /etc/systemd/system/
+done
 systemctl daemon-reload
-systemctl enable --now homeops-hostinfo.timer
-systemctl start homeops-hostinfo.service
-echo "Installed. Status is written to /var/lib/homeops/status.json every minute."
+systemctl enable --now "${timers[@]}"
+for s in "${services[@]}"; do
+  systemctl start "$s.service"
+done
+echo "Installed. Reports are written to /var/lib/homeops."

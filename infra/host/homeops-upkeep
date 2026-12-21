@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+"""The server monitoring jobs that need root on the host, for HomeOps.
+
+  homeops-upkeep report   specs, services, timers and cron jobs -> system.json
+
+The containers stay unprivileged: they only read the resulting files, which
+belong to the `homeops-read` group. Installed by infra/host/install.sh.
+"""
+
+import glob
+import grp
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+
+SCHEMA = 1
+STATE_DIR = os.environ.get("HOMEOPS_STATE_DIR", "/var/lib/homeops")
+ROOT = os.environ.get("HOMEOPS_ROOT", "/")  # tests point this at a fake tree
+GROUP = "homeops-read"
+LOG_LINES = 20
+
+
+def path(p):
+    return os.path.join(ROOT, p.lstrip("/"))
+
+
+def now_iso(epoch=None):
+    return datetime.fromtimestamp(time.time() if epoch is None else epoch, timezone.utc).isoformat()
+
+
+def run(*cmd, timeout=30):
+    """The finished process, or None when the tool is missing or hangs."""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+                              timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def output(*cmd, **kw):
+    r = run(*cmd, **kw)
+    return r.stdout if r is not None and r.returncode == 0 else ""
+
+
+def output_json(*cmd, **kw):
+    try:
+        return json.loads(output(*cmd, **kw))
+    except ValueError:
+        return None
+
+
+def read(p):
+    try:
+        with open(p, errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def group_id():
+    try:
+        return grp.getgrnam(GROUP).gr_gid
+    except KeyError:
+        return None
+
+
+def save(name, data):
+    """Writes atomically, readable by root and the API's group only."""
+    fd, tmp = tempfile.mkstemp(dir=STATE_DIR)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f)
+    gid = group_id()
+    if gid is not None and os.geteuid() == 0:
+        os.chown(tmp, 0, gid)
+    os.chmod(tmp, 0o640)
+    os.replace(tmp, os.path.join(STATE_DIR, name))
+
+
+# --- report -------------------------------------------------------------
+
+
+def meminfo():
+    return {m.group(1): int(m.group(2)) * 1024
+            for m in re.finditer(r"^(\w+):\s+(\d+) kB", read(path("/proc/meminfo")), re.M)}
+
+
+def disks():
+    j = output_json("lsblk", "-J", "-b", "-d", "-o", "NAME,TYPE,SIZE,MODEL,ROTA,TRAN") or {}
+    return [{
+        "name": d.get("name"),
+        "model": (d.get("model") or "").strip() or None,
+        "size_bytes": int(d.get("size") or 0),
+        "type": "usb" if d.get("tran") == "usb" else
+                "hdd" if d.get("rota") in (True, "1") else "ssd",
+    } for d in j.get("blockdevices", []) if d.get("type") == "disk"]
+
+
+def addresses():
+    out = []
+    for link in output_json("ip", "-j", "-4", "addr", "show", "scope", "global") or []:
+        name = link.get("ifname", "")
+        if name.startswith(("docker", "br-", "veth", "virbr")):
+            continue
+        out += [{"interface": name, "address": a["local"]}
+                for a in link.get("addr_info", []) if a.get("local")]
+    return out
+
+
+def specs():
+    mem = meminfo()
+    vendor = read(path("/sys/class/dmi/id/sys_vendor")).strip()
+    product = read(path("/sys/class/dmi/id/product_name")).strip()
+    model = " ".join(p for p in (vendor, product) if p)
+    model = model or read(path("/proc/device-tree/model")).strip("\x00\n ") or None
+    cpu = re.search(r"^(?:model name|Model)\s*:\s*(.+)$", read(path("/proc/cpuinfo")), re.M)
+    release = dict(line.split("=", 1) for line in read(path("/etc/os-release")).splitlines()
+                   if "=" in line)
+    uptime = read(path("/proc/uptime")).split()
+    return {
+        "model": model,
+        "cpu": cpu.group(1).strip() if cpu else None,
+        "cores": os.cpu_count(),
+        "memory_bytes": mem.get("MemTotal"),
+        "swap_bytes": mem.get("SwapTotal"),
+        "os": release.get("PRETTY_NAME", "").strip('"') or None,
+        "kernel": os.uname().release,
+        "docker_version": output("docker", "version", "--format", "{{.Server.Version}}").strip() or None,
+        "uptime_s": int(float(uptime[0])) if uptime else None,
+        "drives": disks(),
+        "addresses": addresses(),
+    }
+
+
+def services():
+    listed = {}
+    for extra in (["--type=service", "--all"], ["--state=failed"]):
+        for u in output_json("systemctl", "list-units", *extra, "--output=json") or []:
+            if u.get("load") != "not-found":
+                listed[u["unit"]] = u
+    out = []
+    for name, u in sorted(listed.items()):
+        log = []
+        if u.get("active") == "failed":
+            text = output("journalctl", "-u", name, "-n", str(LOG_LINES), "--no-pager",
+                          "-o", "short")
+            log = [line[:300] for line in text.splitlines()]
+        out.append({"name": name, "description": u.get("description", ""),
+                    "state": u.get("active", "unknown"), "sub": u.get("sub", ""), "log": log})
+    return out
+
+
+def results_of(units):
+    """unit -> Result, from one `systemctl show` call."""
+    if not units:
+        return {}
+    text = output("systemctl", "show", "--property=Id", "--property=Result", *units)
+    out = {}
+    for block in text.split("\n\n"):
+        props = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        if "Id" in props:
+            out[props["Id"]] = props.get("Result")
+    return out
+
+
+def timers():
+    rows = output_json("systemctl", "list-timers", "--all", "--output=json") or []
+    results = results_of([r["activates"] for r in rows if r.get("activates")])
+
+    def stamp(usec):
+        return now_iso(usec / 1e6) if usec else None
+
+    return sorted(({
+        "name": r.get("unit", ""),
+        "unit": r.get("activates") or "",
+        "last_run": stamp(r.get("last")),
+        "result": results.get(r.get("activates")) if r.get("last") else None,
+        "next_run": stamp(r.get("next")),
+    } for r in rows), key=lambda t: t["name"])
+
+
+GUARDS = {"test", "[", "[[", "cd", "true", ":", "export", "sleep", "fi", "do", "done", "}", ")"}
+
+
+def program(command):
+    """The program a cron line runs, past any `test -x … &&` guard. Arguments
+    are left out on purpose: they can hold passwords and keys."""
+    for part in re.split(r"&&|\|\||;|\bthen\b", command):
+        for word in part.split():
+            word = word.strip("(){}\"'")
+            if not word or word in ("if", "!", "command", "exec") or re.match(r"^\w+=", word):
+                continue
+            if word in GUARDS or word[0] in "-<>|&[]":
+                break
+            return os.path.basename(word)
+    return None
+
+
+def cron_lines(text, user):
+    """[schedule, user, program] for a crontab. `user` is None for the system
+    format, where the user is a field of its own."""
+    out = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or re.match(r"^\w+\s*=", line):
+            continue
+        if "run-parts" in line:  # listed as its scripts instead
+            continue
+        fields = 1 if line.startswith("@") else 5
+        parts = line.split(None, fields + (0 if user else 1))
+        if len(parts) <= fields + (0 if user else 1):
+            continue
+        name = program(parts[-1])
+        if name:
+            out.append({"schedule": " ".join(parts[:fields]),
+                        "user": user or parts[fields], "program": name})
+    return out
+
+
+def cron():
+    out = cron_lines(read(path("/etc/crontab")), None)
+    for f in sorted(glob.glob(path("/etc/cron.d/*"))):
+        out += cron_lines(read(f), None)
+    for f in sorted(glob.glob(path("/var/spool/cron/crontabs/*"))):
+        out += cron_lines(read(f), os.path.basename(f))
+    for period in ("hourly", "daily", "weekly", "monthly"):
+        for f in sorted(glob.glob(path(f"/etc/cron.{period}/*"))):
+            if os.access(f, os.X_OK):
+                out.append({"schedule": "@" + period, "user": "root",
+                            "program": os.path.basename(f)})
+    return out
+
+
+def report():
+    save("system.json", {
+        "schema": SCHEMA,
+        "updated_at": now_iso(),
+        "specs": specs(),
+        "services": services(),
+        "timers": timers(),
+        "cron": cron(),
+    })
+
+
+COMMANDS = {"report": report}
+
+
+def main(argv):
+    if len(argv) != 2 or argv[1] not in COMMANDS:
+        sys.exit(f"usage: {argv[0]} {'|'.join(COMMANDS)}")
+    COMMANDS[argv[1]]()
+
+
+if __name__ == "__main__":
+    main(sys.argv)
