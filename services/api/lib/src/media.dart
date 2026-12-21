@@ -12,6 +12,7 @@ import 'config.dart';
 import 'db.dart';
 import 'errors.dart';
 import 'helpers.dart';
+import 'storage.dart';
 
 const maxMediaBytes = 8 * 1024 * 1024 * 1024; // 8 GiB per file
 const maxChunkBytes = 32 * 1024 * 1024;
@@ -38,8 +39,9 @@ class MediaHandler {
   final Config config;
   final AuthService auth;
   final Set<String> _busyUploads = {};
+  final StoragePool pool;
 
-  MediaHandler(this.db, this.config, this.auth);
+  MediaHandler(this.db, this.config, this.auth) : pool = StoragePool(config);
 
   String get _uploadsDir => '${config.mediaDir}/uploads';
   String get _libraryDir => '${config.mediaDir}/library';
@@ -97,12 +99,18 @@ class MediaHandler {
     final deviceId = optString(b, 'device_id');
 
     final existing = await db.queryOne('''
-      SELECT id FROM media_items
+      SELECT id, storage_path, size_bytes FROM media_items
       WHERE household_id=@h::uuid AND owner_id=@u::uuid AND sha256=@s AND deleted_at IS NULL
     ''', {'h': hid, 'u': user.id, 's': sha});
     if (existing != null) {
-      return jsonOk({'status': 'exists', 'id': existing['id'].toString()});
+      if (await readableFile(existing['storage_path'] as String, asInt(existing['size_bytes'])!)) {
+        return jsonOk({'status': 'exists', 'id': existing['id'].toString()});
+      }
+      // It may be on a missing drive. With every drive present it is really
+      // gone, so accept it again.
+      if (pool.status != 'ok') throw StoragePool.storageOffline();
     }
+    pool.requireWritable();
 
     final meta = {
       'filename': filename,
@@ -114,7 +122,7 @@ class MediaHandler {
     final resumable = await db.queryOne('''
       UPDATE media_uploads SET meta=@m::jsonb, expires_at=@exp
       WHERE owner_id=@u::uuid AND sha256=@s AND size_bytes=@z
-      RETURNING id, received_bytes
+      RETURNING id, received_bytes, temp_path
     ''', {
       'u': user.id,
       's': sha,
@@ -126,7 +134,7 @@ class MediaHandler {
       return jsonOk({
         'status': 'resumable',
         'upload_id': resumable['id'].toString(),
-        'offset': asInt(resumable['received_bytes']),
+        'offset': await _usableOffset(resumable),
         'chunk_size': recommendedChunkBytes,
       });
     }
@@ -161,6 +169,18 @@ class MediaHandler {
     }, status: 201);
   }
 
+  /// The offset an upload can resume from. A partial file on a drive that has
+  /// since gone missing cannot be continued, so it starts again from zero.
+  Future<int> _usableOffset(Map<String, Object?> upload) async {
+    final received = asInt(upload['received_bytes'])!;
+    if (received == 0) return 0;
+    final file = File(upload['temp_path'] as String);
+    if (await file.exists() && await file.length() >= received) return received;
+    await db.query('UPDATE media_uploads SET received_bytes=0 WHERE id=@id::uuid',
+        {'id': upload['id'].toString()});
+    return 0;
+  }
+
   Future<Map<String, Object?>> _ownUpload(AuthUser user, String id) async {
     final row = await db.queryOne(
         'SELECT * FROM media_uploads WHERE id=@id::uuid AND owner_id=@u::uuid',
@@ -178,7 +198,8 @@ class MediaHandler {
   /// PATCH /media/uploads/{id} — appends one chunk at `Upload-Offset`.
   Future<Response> appendChunk(Request req, AuthUser user, String id) async {
     final u = await _ownUpload(user, id);
-    final received = asInt(u['received_bytes'])!;
+    pool.requireWritable();
+    final received = await _usableOffset(u);
     final size = asInt(u['size_bytes'])!;
     final offset = int.tryParse(req.headers['upload-offset'] ?? '');
     if (offset == null || offset < 0) {
@@ -192,6 +213,7 @@ class MediaHandler {
     }
     try {
       final file = File(u['temp_path'] as String);
+      await file.parent.create(recursive: true);
       final raf = await file.open(mode: FileMode.append);
       var written = 0;
       try {
@@ -232,9 +254,11 @@ class MediaHandler {
   /// files the original (byte-identical) into the library.
   Future<Response> complete(Request req, AuthUser user, String id) async {
     final u = await _ownUpload(user, id);
+    pool.requireWritable();
     final size = asInt(u['size_bytes'])!;
-    if (asInt(u['received_bytes']) != size) {
-      throw ApiException(409, 'incomplete', 'upload is not complete', {'offset': asInt(u['received_bytes'])});
+    final received = await _usableOffset(u);
+    if (received != size) {
+      throw ApiException(409, 'incomplete', 'upload is not complete', {'offset': received});
     }
     if (!_busyUploads.add(id)) {
       throw ApiException.conflict('upload is being processed');
@@ -251,12 +275,20 @@ class MediaHandler {
       final taken = DateTime.parse(meta['taken_at'].toString()).toUtc();
       final dir = '$_libraryDir/${u['household_id']}/${taken.year}/${taken.month.toString().padLeft(2, '0')}';
       await Directory(dir).create(recursive: true);
-      final finalPath = '$dir/${(u['sha256'] as String).substring(0, 16)}_${_safeName(meta['filename'].toString())}';
-      try {
-        await temp.rename(finalPath);
-      } on FileSystemException {
-        await temp.copy(finalPath);
+      // The same bytes uploaded by another member are stored once. This runs
+      // only after the uploader has proved they hold the file, so a hash alone
+      // never grants access to someone else's private item.
+      var finalPath = await _storedCopy(u['household_id'].toString(), u['sha256'] as String, size);
+      if (finalPath != null) {
         await temp.delete();
+      } else {
+        finalPath = '$dir/${(u['sha256'] as String).substring(0, 16)}_${_safeName(meta['filename'].toString())}';
+        try {
+          await temp.rename(finalPath);
+        } on FileSystemException {
+          await temp.copy(finalPath);
+          await temp.delete();
+        }
       }
       final mime = meta['mime'].toString();
       final row = await db.queryOne('''
@@ -290,8 +322,21 @@ class MediaHandler {
     }
   }
 
+  Future<String?> _storedCopy(String household, String sha, int size) async {
+    final rows = await db.query(
+        'SELECT DISTINCT storage_path FROM media_items WHERE household_id=@h::uuid AND sha256=@s',
+        {'h': household, 's': sha});
+    for (final r in rows) {
+      final path = r['storage_path'] as String;
+      if (await readableFile(path, size)) return path;
+    }
+    return null;
+  }
+
   /// Removes uploads nobody finished (called from a timer).
   Future<int> purgeExpiredUploads() async {
+    // Partial files on a missing drive could not be removed yet.
+    if (pool.status != 'ok') return 0;
     final rows = await db.query(
         'SELECT id, temp_path FROM media_uploads WHERE expires_at < now()');
     await _dropUploads(rows);
@@ -501,7 +546,8 @@ class MediaHandler {
     return jsonOk({'ok': true});
   }
 
-  /// POST /media/verify — which of your hashes are safely stored. Powers
+  /// POST /media/verify — which of your hashes are safely stored and readable
+  /// right now. Powers
   /// "Free up space": only hashes returned here may be deleted from a phone.
   /// Only your own items count; someone else's copy proves nothing.
   Future<Response> verify(Request req, AuthUser user) async {
@@ -520,10 +566,16 @@ class MediaHandler {
     }
     if (hashes.isEmpty) return jsonOk({'stored': <String>[]});
     final rows = await db.query('''
-      SELECT sha256 FROM media_items
+      SELECT sha256, storage_path, size_bytes FROM media_items
       WHERE household_id=@h::uuid AND owner_id=@u::uuid AND deleted_at IS NULL AND sha256 = ANY(@s::text[])
     ''', {'h': hid, 'u': user.id, 's': hashes});
-    return jsonOk({'stored': rows.map((r) => r['sha256'].toString()).toList()});
+    final stored = <String>[];
+    for (final r in rows) {
+      if (await readableFile(r['storage_path'] as String, asInt(r['size_bytes'])!)) {
+        stored.add(r['sha256'].toString());
+      }
+    }
+    return jsonOk({'stored': stored});
   }
 
   // ------------------------------------------------------------ settings

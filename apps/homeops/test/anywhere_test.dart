@@ -65,6 +65,7 @@ class MemSource implements LocalMediaSource {
 class FakeMediaApi extends ApiClient {
   final Map<String, List<int>> received = {}; // upload id -> bytes
   final Set<String> stored = {}; // sha256 held by the server
+  bool storageOffline = false;
   final List<String> calls = [];
   int chunkSize = 4;
   int failChunkAfter = -1; // throw a network error after N chunks
@@ -92,6 +93,9 @@ class FakeMediaApi extends ApiClient {
     String? deviceId,
   }) async {
     calls.add('start $filename');
+    if (storageOffline) {
+      throw const ApiException(503, 'storage_offline', 'external storage is not available');
+    }
     if (stored.contains(sha256)) return const UploadTicket('exists', null, 'm1', 0, 4);
     final id = 'u-$sha256';
     final have = received[id];
@@ -267,6 +271,19 @@ void main() {
       expect(api.stored, {sha256Hex(src.files['/DCIM/a.jpg']!), sha256Hex(src.files['/DCIM/b.jpg']!)});
       // Second run has nothing to do.
       expect((await SyncEngine(api, src, store).run(['/DCIM'])).uploaded, 0);
+    });
+
+    test('offline server storage stops the run without marking files as failed', () async {
+      api.storageOffline = true;
+      final s = await SyncEngine(api, src, store).run(['/DCIM']);
+      expect(s.stopReason, 'Server storage is offline');
+      expect(s.interrupted, isTrue);
+      expect(s.failed, 0);
+      expect(store.failures, isEmpty);
+      expect(api.calls.where((c) => c.startsWith('start')), hasLength(1));
+      // Nothing is lost: the next run uploads everything.
+      api.storageOffline = false;
+      expect((await SyncEngine(api, src, store).run(['/DCIM'])).uploaded, 2);
     });
 
     test('network loss stops cleanly and the next run resumes from the offset', () async {

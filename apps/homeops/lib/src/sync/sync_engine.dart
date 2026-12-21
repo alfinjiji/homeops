@@ -178,6 +178,10 @@ class SyncEngine {
           await store.save();
           return SyncSummary(uploaded, skipped, failed, true, 'Signed out');
         }
+        if (e.code == 'storage_offline') {
+          await store.save();
+          return SyncSummary(uploaded, skipped, failed, true, 'Server storage is offline');
+        }
         // The file changed or the server refused it: remember and move on.
         store.failures[m.key] = e.message;
         store.hashes.remove(m.key);

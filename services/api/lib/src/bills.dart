@@ -10,6 +10,7 @@ import 'config.dart';
 import 'db.dart';
 import 'errors.dart';
 import 'helpers.dart';
+import 'storage.dart';
 import 'security.dart';
 
 class BillsHandler {
@@ -511,6 +512,7 @@ class BillsHandler {
     final storedName =
         '$stamp-${randomToken(6).replaceAll(RegExp(r'[^A-Za-z0-9]'), '')}-${safe.isEmpty || safe == '.' || safe == '..' ? 'receipt' : safe}';
     final relPath = '$hid/$occId/$storedName';
+    StoragePool(config).requireWritable();
     final file = File('${config.receiptsDir}/$relPath');
     await file.parent.create(recursive: true);
     await file.writeAsBytes(bytes, flush: true);

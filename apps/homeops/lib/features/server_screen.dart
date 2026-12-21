@@ -6,6 +6,7 @@ import '../src/models.dart';
 import '../src/theme.dart';
 import '../src/widgets.dart';
 import 'health_view.dart';
+import 'storage_view.dart';
 import 'usage_view.dart';
 
 class _ServerData {
@@ -317,7 +318,7 @@ class ServerScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 3,
+      length: 4,
       child: Column(
         children: [
           const TabBar(
@@ -325,6 +326,7 @@ class ServerScreen extends StatelessWidget {
               Tab(text: 'Health'),
               Tab(text: 'Usage'),
               Tab(text: 'Services'),
+              Tab(text: 'Storage'),
             ],
           ),
           Expanded(
@@ -333,6 +335,7 @@ class ServerScreen extends StatelessWidget {
                 HealthView(api: api),
                 UsageView(api: api),
                 ServicesView(api: api),
+                StorageView(api: api),
               ],
             ),
           ),

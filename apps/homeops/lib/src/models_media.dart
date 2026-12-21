@@ -354,3 +354,86 @@ class PairingOffer {
         j['qr_payload'].toString(),
       );
 }
+
+// ------------------------------------------------------------- storage pool
+
+class StorageDisk {
+  final String id;
+  final bool online;
+  final int? totalBytes;
+  final int? usedBytes;
+  const StorageDisk(this.id, this.online, this.totalBytes, this.usedBytes);
+
+  factory StorageDisk.fromJson(Map<String, dynamic> j) => StorageDisk(
+      j['id'].toString(), j['online'] == true, _i(j['total_bytes']), _i(j['used_bytes']));
+}
+
+class StorageStatus {
+  final bool configured;
+  final String status; // ok | degraded | offline
+  final int totalBytes;
+  final int usedBytes;
+  final List<StorageDisk> disks;
+  const StorageStatus(this.configured, this.status, this.totalBytes, this.usedBytes, this.disks);
+
+  factory StorageStatus.fromJson(Map<String, dynamic> j) => StorageStatus(
+        j['configured'] == true,
+        j['status']?.toString() ?? 'ok',
+        _i(j['total_bytes']) ?? 0,
+        _i(j['used_bytes']) ?? 0,
+        [
+          for (final d in j['disks'] as List? ?? const [])
+            StorageDisk.fromJson((d as Map).cast<String, dynamic>())
+        ],
+      );
+}
+
+class StorageTotal {
+  final String label;
+  final int count;
+  final int bytes;
+  const StorageTotal(this.label, this.count, this.bytes);
+}
+
+class StorageUsage {
+  final List<StorageTotal> byType; // label is photo | video | receipt | backup
+  final List<StorageTotal> byMember;
+  const StorageUsage(this.byType, this.byMember);
+
+  factory StorageUsage.fromJson(Map<String, dynamic> j) {
+    List<StorageTotal> totals(String key, String label) => [
+          for (final r in (j[key] as List? ?? const []).cast<Map>())
+            StorageTotal('${r[label]}', _i(r['count']) ?? 0, _i(r['bytes']) ?? 0)
+        ];
+    return StorageUsage(totals('by_type', 'type'), totals('by_member', 'name'));
+  }
+}
+
+class StorageFile {
+  final String id;
+  final String type; // photo | video | receipt | backup
+  final String name;
+  final int sizeBytes;
+  final String? ownerName;
+  final String? diskId; // null when its drive is not connected
+  const StorageFile(this.id, this.type, this.name, this.sizeBytes, this.ownerName, this.diskId);
+
+  factory StorageFile.fromJson(Map<String, dynamic> j) => StorageFile(
+      j['id'].toString(),
+      j['type'].toString(),
+      j['name'].toString(),
+      _i(j['size_bytes']) ?? 0,
+      j['owner_name']?.toString(),
+      j['disk_id']?.toString());
+}
+
+class StorageFilePage {
+  final List<StorageFile> items;
+  final String? nextCursor;
+  const StorageFilePage(this.items, this.nextCursor);
+
+  factory StorageFilePage.fromJson(Map<String, dynamic> j) => StorageFilePage([
+        for (final f in j['items'] as List? ?? const [])
+          StorageFile.fromJson((f as Map).cast<String, dynamic>())
+      ], j['next_cursor']?.toString());
+}

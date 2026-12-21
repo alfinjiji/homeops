@@ -1,0 +1,10 @@
+[Unit]
+Description=HomeOps database backup
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+# Replace with the path to the repository's infra folder.
+WorkingDirectory=@INFRA_DIR@
+ExecStart=/usr/bin/docker compose --profile backup run --rm backup
