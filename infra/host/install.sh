@@ -16,8 +16,8 @@ group=homeops-read
 # The API container joins this group to read the reports. If you change it, set
 # HOMEOPS_GID to the same number in infra/.env.
 gid=${HOMEOPS_GID:-7420}
-services=(homeops-hostinfo homeops-report)
-timers=(homeops-hostinfo.timer homeops-report.timer)
+services=(homeops-hostinfo homeops-report homeops-scan)
+timers=(homeops-hostinfo.timer homeops-report.timer homeops-scan.timer)
 
 if [[ ${1:-} == --remove ]]; then
   systemctl disable --now "${timers[@]}" 2>/dev/null || true
@@ -53,6 +53,7 @@ done
 systemctl daemon-reload
 systemctl enable --now "${timers[@]}"
 for s in "${services[@]}"; do
-  systemctl start "$s.service"
+  # The drive scan can take minutes; do not wait for it.
+  systemctl start --no-block "$s.service"
 done
 echo "Installed. Reports are written to /var/lib/homeops."

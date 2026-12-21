@@ -137,5 +137,80 @@ class ReportTest(Tree):
         self.assertNotIn("secret", json.dumps(got))
 
 
+class ScanTest(Tree):
+    def scan(self, table):
+        with mock.patch.object(upkeep, "run", commands(table)):
+            upkeep.scan()
+        return self.saved("scan.json")
+
+    def test_categories_add_up_to_used_space(self):
+        os.makedirs(upkeep.path("/usr"))
+        os.makedirs(upkeep.path("/var/log"))
+        swap = self.write("/swap.img", "x" * 4096)
+        self.write("/proc/swaps", "Filename Type Size Used Priority\n/swap.img file 4 0 -2\n"
+                                  "/dev/sdz1 partition 9999 0 -3\n")
+        usr = upkeep.path("/usr")
+        with mock.patch.object(upkeep, "drive", return_value={
+                "total_bytes": 10**9, "used_bytes": 10**6, "free_bytes": 1}):
+            j = self.scan([(["du", usr], f"600000\t{usr}\n")])
+        sizes = {c["key"]: c["bytes"] for c in j["drive"]["categories"]}
+        self.assertEqual(sum(sizes.values()), 10**6)
+        self.assertEqual(sizes["swap"], os.path.getsize(swap))
+        self.assertIn("other", sizes)
+
+    def test_never_more_than_used(self):
+        with mock.patch.object(upkeep, "du", return_value=300):
+            got = upkeep.categories(1000)
+        self.assertEqual(sum(c["bytes"] for c in got), 1000)
+
+    def test_cleanup_estimates(self):
+        self.write("/var/cache/apt/archives/a.deb", "x" * 1000)
+        self.write("/var/log/syslog", "live")
+        self.write("/var/log/syslog.1", "x" * 10)
+        self.write("/var/log/syslog.2.gz", "x" * 20)
+        self.write("/var/lib/snapd/snaps/tool_7.snap", "x" * 30)
+        kernel = upkeep.running_kernel()
+        j = self.scan([
+            (["docker", "-v"], json.dumps({"Images": [
+                {"Repository": "<none>", "Tag": "<none>", "Containers": "0", "UniqueSize": "5MB"},
+                {"Repository": "app", "Tag": "latest", "Containers": "0", "UniqueSize": "9GB"},
+                {"Repository": "<none>", "Tag": "<none>", "Containers": "1", "UniqueSize": "9GB"},
+            ]})),
+            (["docker", "system", "df"],
+             '{"Type":"Images","Reclaimable":"9GB (9%)"}\n'
+             '{"Type":"Build Cache","Reclaimable":"1.5GB"}\n'
+             '{"Type":"Local Volumes","Reclaimable":"9GB (100%)"}\n'),
+            (["apt-get", "-s"], "Remv linux-image-1.2.3-4-generic [1]\n"
+                                f"Remv linux-headers-{kernel} [1]\n"
+                                "Remv linux-firmware [1]\nRemv libfoo [1]\n"),
+            (["dpkg-query"], "linux-image-1.2.3-4-generic\t100\n"),
+            (["journalctl", "--disk-usage"],
+             "Archived and active journals take up 512.0M in the file system.\n"),
+            (["snap", "list"], "Name Version Rev Tracking Publisher Notes\n"
+                               "tool 1.0 7 latest acme disabled\n"
+                               "tool 1.1 8 latest acme -\n"),
+        ])
+        got = {c["id"]: c for c in j["cleanup"]}
+        self.assertEqual(got["docker_leftovers"]["bytes"], 1_505_000_000)
+        self.assertEqual([i["name"] for i in got["packages"]["items"]],
+                         ["Downloaded packages", "linux-image-1.2.3-4-generic"])
+        self.assertEqual(got["packages"]["bytes"], 1000 + 100 * 1024)
+        self.assertEqual(got["logs"]["bytes"], 512 * 1024 * 1024 - 200_000_000 + 30)
+        self.assertEqual(got["old_snaps"]["items"], [{"name": "tool (revision 7)", "bytes": 30}])
+
+    def test_tools_that_are_absent(self):
+        j = self.scan([])
+        self.assertEqual([c["bytes"] for c in j["cleanup"]], [0, 0, 0, 0])
+        self.assertEqual(j["advice"], [])
+
+    def test_advice(self):
+        self.write("/proc/meminfo", "MemTotal: 2000000 kB\n")
+        table = commands([(["findmnt"], "/dev/mapper/vg-root\n"), (["lvs"], "  vg\n"),
+                          (["vgs"], f"  {50 * upkeep.GIB}\n")])
+        with mock.patch.object(upkeep, "run", table), \
+                mock.patch.object(upkeep, "swap_files", return_value=[("/swap.img", 16 * upkeep.GIB)]):
+            self.assertEqual([a["key"] for a in upkeep.advice()], ["unallocated", "swap"])
+
+
 if __name__ == "__main__":
     unittest.main()

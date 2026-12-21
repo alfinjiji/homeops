@@ -1,0 +1,17 @@
+[Unit]
+Description=HomeOps drive scan (space by category and cleanup estimates)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/homeops/homeops-upkeep scan
+TimeoutStartSec=900
+Nice=15
+IOSchedulingClass=idle
+# Read-only: it measures and does dry runs. Home folders must stay readable, or
+# they would be measured as empty.
+ProtectSystem=strict
+ProtectHome=read-only
+StateDirectory=homeops
+StateDirectoryMode=0755
+ReadWritePaths=-/run/lock -/run/lvm
+NoNewPrivileges=true
