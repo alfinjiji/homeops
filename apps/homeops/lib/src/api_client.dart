@@ -121,6 +121,10 @@ class ApiClient {
   final http.Client _http;
   final ValueNotifier<bool> offline = ValueNotifier(false);
 
+  /// Called when the server cannot be reached. Returns true when a different
+  /// route (home <-> away) was found, so the failed request is retried once.
+  Future<bool> Function()? onUnreachable;
+
   /// Set when the server rejects the stored session (password changed,
   /// account deactivated, token expired); the app returns to login.
   final ValueNotifier<bool> sessionExpired = ValueNotifier(false);
@@ -326,6 +330,9 @@ class ApiClient {
       rethrow;
     } catch (e) {
       offline.value = true;
+      if (retry && onUnreachable != null && await onUnreachable!()) {
+        return _request(method, path, body: body, auth: auth, retry: false);
+      }
       throw ApiNetworkException(e.toString());
     }
     if (res.statusCode == 401 && auth && retry) {
@@ -908,6 +915,9 @@ class ApiClient {
       res = await http.Response.fromStream(streamed);
     } catch (e) {
       offline.value = true;
+      if (retry && onUnreachable != null && await onUnreachable!()) {
+        return _raw(method, path, bytes: bytes, headers: headers, timeout: timeout, retry: false);
+      }
       throw ApiNetworkException(e.toString());
     }
     if (res.statusCode == 401 && retry && await _refreshTokens()) {
@@ -1127,6 +1137,13 @@ class ApiClient {
   }
 
   // ---- devices & pairing ----
+
+  /// Where this server can be reached: its home address and private-network
+  /// name (no secrets). Used to find the way home when away.
+  Future<({String lanUrl, String tailnetHost})> getConnectionInfo() async {
+    final j = await _request('GET', '/devices/connection');
+    return (lanUrl: (j['lan_url'] ?? '').toString(), tailnetHost: (j['tailnet_host'] ?? '').toString());
+  }
 
   Future<List<DeviceInfo>> getDevices({bool all = false}) async {
     final j = await _request('GET', all ? '/devices?all=1' : '/devices');

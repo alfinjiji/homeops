@@ -72,6 +72,17 @@ Tailscale console too).
   limit, and add manual metrics (water, gas…) with readings.
 
 ## Troubleshooting
+* *Away from home, the app opens but data will not load* — the app tries, in
+  order: your saved home address, the server's private-network name
+  (`https://SERVER_TAILNET_HOST`, works whenever the device is on the tailnet,
+  e.g. the Tailscale app is on), then the embedded node (paired devices).
+  Check: (1) `SERVER_TAILNET_HOST` is set in `infra/.env` to the real MagicDNS
+  name and the API was restarted, so signed-in apps can learn it (or type it
+  under **Settings → Server connection → Away-from-home address**);
+  (2) the `tailscale` container is running (`--profile anywhere`) and HTTPS
+  certificates are enabled for your tailnet; (3) your ACL lets your devices
+  reach `tag:homeops-server:443` (see `infra/tailscale/acl.example.json`,
+  including the `autogroup:member` line for the Tailscale app).
 * *Health shows "No health data"* — the agent is not running or `AGENT_TOKEN`
   differs between the `api` and `agent` services.
 * *Pairing says the server is not reachable* — join home Wi-Fi, or check the

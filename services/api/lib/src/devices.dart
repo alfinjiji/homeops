@@ -206,6 +206,15 @@ class DevicesHandler {
     return jsonOk({...session.toJson(), 'device': _json(dev!)}, status: 201);
   }
 
+  /// GET /devices/connection — how to reach this server: the home address and
+  /// the private-network name. Lets an already-signed-in app learn where to go
+  /// when it is away from home. Contains no secrets.
+  Future<Response> connection(Request req, AuthUser user) async =>
+      jsonOk({
+        'lan_url': config.serverLanUrl,
+        'tailnet_host': config.serverTailnetHost,
+      });
+
   /// GET /devices — your devices; admins can pass `all=1` for the household.
   Future<Response> list(Request req, AuthUser user) async {
     final hid = await resolveHousehold(auth, user, null);

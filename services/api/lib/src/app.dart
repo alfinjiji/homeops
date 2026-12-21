@@ -327,6 +327,9 @@ class HomeOpsApp {
         }
         break;
       case 'devices':
+        if (seg.length == 2 && seg[1] == 'connection' && m == 'GET') {
+          return devices.connection(req, user);
+        }
         if (seg.length == 1 && m == 'GET') return devices.list(req, user);
         if (seg.length == 2 && seg[1] == 'pairing' && m == 'POST') {
           return devices.createPairing(req, user);
