@@ -116,7 +116,7 @@ jobs:
           go install golang.org/x/mobile/cmd/gomobile@latest
           gomobile init
           mkdir -p ../../apps/homeops/android/app/libs
-          gomobile bind -target=android/arm64 -androidapi 26 -ldflags="-s -w" \
+          gomobile bind -target=android/arm64 -androidapi 24 -ldflags="-s -w" \
             -o ../../apps/homeops/android/app/libs/homeopsnet.aar ./mobile
           ls -la ../../apps/homeops/android/app/libs
       - name: Build APK
