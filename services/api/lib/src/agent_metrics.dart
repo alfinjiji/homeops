@@ -197,3 +197,75 @@ double? byteRate(int previous, int current, Duration elapsed) {
 /// Seconds since boot, from the first field of `/proc/uptime`.
 int? parseUptime(String text) =>
     double.tryParse(text.trim().split(RegExp(r'\s+')).first)?.floor();
+
+/// One process as read from `/proc/<pid>`. [ticks] is CPU time used since it
+/// started; [started] tells a reused pid apart from the one seen last time.
+class ProcStat {
+  final int pid;
+  final String name;
+  final int ticks;
+  final int started;
+  final int uid;
+  final int rssBytes;
+  const ProcStat(this.pid, this.name, this.ticks, this.started, this.uid, this.rssBytes);
+}
+
+/// From `/proc/<pid>/stat` and `status`. Null for kernel threads (they have no
+/// resident memory) and unreadable text. The command line is never read: it
+/// can hold passwords.
+ProcStat? parseProcess(int pid, String stat, String status) {
+  // The name is in parentheses and may itself contain spaces and parentheses.
+  final open = stat.indexOf('(');
+  final close = stat.lastIndexOf(')');
+  if (open < 0 || close <= open) return null;
+  final f = stat.substring(close + 1).trim().split(' ');
+  if (f.length < 20) return null;
+  final utime = int.tryParse(f[11]), stime = int.tryParse(f[12]), start = int.tryParse(f[19]);
+  final uid = RegExp(r'^Uid:\s+(\d+)', multiLine: true).firstMatch(status);
+  final rss = RegExp(r'^VmRSS:\s+(\d+) kB', multiLine: true).firstMatch(status);
+  if (utime == null || stime == null || start == null || uid == null || rss == null) return null;
+  return ProcStat(pid, stat.substring(open + 1, close), utime + stime, start,
+      int.parse(uid.group(1)!), int.parse(rss.group(1)!) * 1024);
+}
+
+/// uid to user name, from the host's `/etc/passwd`.
+Map<int, String> parsePasswd(String text) => {
+      for (final f in text.split('\n').map((l) => l.split(':')))
+        if (f.length > 2 && int.tryParse(f[2]) != null) int.parse(f[2]): f[0],
+    };
+
+/// The busiest processes by CPU and by memory, at most [limit] of them.
+/// CPU is a share of the whole machine, from the ticks used since [previous]
+/// (keyed by pid) over [totalTicks] for all processors.
+List<Map<String, Object?>> topProcesses(
+  List<ProcStat> current,
+  Map<int, ProcStat> previous,
+  int totalTicks,
+  Map<int, String> users, {
+  int limit = 40,
+}) {
+  double cpu(ProcStat p) {
+    final last = previous[p.pid];
+    if (totalTicks <= 0 || last == null || last.started != p.started) return 0;
+    return ((p.ticks - last.ticks) / totalTicks * 100).clamp(0, 100).toDouble();
+  }
+
+  final byCpu = [...current]..sort((a, b) => cpu(b).compareTo(cpu(a)));
+  final byMemory = [...current]..sort((a, b) => b.rssBytes.compareTo(a.rssBytes));
+  // Take from both lists in turn, so neither crowds out the other.
+  final picked = <ProcStat>{};
+  for (var i = 0; i < current.length && picked.length < limit; i++) {
+    picked.add(byCpu[i]);
+    if (picked.length < limit) picked.add(byMemory[i]);
+  }
+  return [
+    for (final p in picked)
+      {
+        'pid': p.pid,
+        'name': p.name,
+        'user': users[p.uid] ?? '${p.uid}',
+        'cpu_pct': double.parse(cpu(p).toStringAsFixed(1)),
+        'rss_bytes': p.rssBytes,
+      }
+  ];
+}
