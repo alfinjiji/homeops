@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Prepares drives as the HomeOps external storage pool (docs/runbooks/external-storage.md).
 #
-#   sudo ./setup-storage.sh /dev/disk/by-id/...-part1 /dev/disk/by-id/...-part1          # dry run
-#   sudo ./setup-storage.sh --apply /dev/disk/by-id/...-part1 /dev/disk/by-id/...-part1  # do it
+#   sudo ./setup-storage.sh /dev/disk/by-uuid/XXXX-XXXX [...]          # dry run
+#   sudo ./setup-storage.sh --apply /dev/disk/by-uuid/XXXX-XXXX [...]  # do it
 #
 # --apply ERASES the given partitions. It refuses system disks, partitions that
 # hold files, and mounted partitions, and asks you to type each one's name.
@@ -66,7 +66,7 @@ parts=()
 for dev in "${devices[@]}"; do
   [[ -b $dev ]] || die "$dev is not a block device"
   part=$(readlink -f "$dev")
-  [[ $(lsblk -dno TYPE "$part") == part ]] || die "$dev is not a partition (use the ...-part1 name)"
+  [[ $(lsblk -dno TYPE "$part") == part ]] || die "$dev is not a partition"
   for p in ${parts[@]+"${parts[@]}"}; do
     [[ $p != "$part" ]] || die "$dev was given twice"
   done
@@ -147,7 +147,8 @@ done
 
 run mkdir -p "$ROOT/pool"
 run chattr +i "$ROOT/pool"
-append_fstab "$branches $ROOT/pool fuse.mergerfs allow_other,use_ino,category.create=mfs,minfreespace=10G,moveonenospc=true,fsname=homeops,nofail$after 0 0"
+# mergerfs rejects "nofail". wanted-by keeps a failed pool mount from blocking boot.
+append_fstab "$branches $ROOT/pool fuse.mergerfs allow_other,use_ino,category.create=mfs,minfreespace=10G,moveonenospc=true,fsname=homeops,x-systemd.wanted-by=local-fs.target$after 0 0"
 run systemctl daemon-reload
 run mount "$ROOT/pool"
 

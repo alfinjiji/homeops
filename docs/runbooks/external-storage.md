@@ -27,13 +27,14 @@ written to the system disk when a drive is absent.
 Run on the server. Upgrade HomeOps first (`git pull`), with the stack running
 so the script can read which user the API runs as.
 
-1. **Find the drives** and note their `by-id` partition names:
+1. **Find the drives** and note each partition's UUID:
    ```bash
-   lsblk -o NAME,SIZE,FSTYPE,LABEL,MOUNTPOINTS,MODEL,SERIAL
-   ls -l /dev/disk/by-id/ | grep -- -part
+   lsblk -o NAME,SIZE,FSTYPE,LABEL,UUID,MOUNTPOINTS,SERIAL
    ```
-   If two USB adapters report the same serial, check each name points at the
-   partition you expect.
+   Use `/dev/disk/by-uuid/<UUID>` below. Avoid `by-id` names: two USB adapters
+   can report the same serial, and the names then point at only one drive.
+   Check the kernel log too, and do not use a drive with read errors:
+   `journalctl -k | grep -iE "I/O error|medium error"`.
 2. **Copy every file off the drives** to another computer, check the copies
    open, then delete the originals. The script refuses drives that hold files.
 3. **Release the drives.** In CasaOS, remove them from Storage and check that
@@ -48,16 +49,22 @@ so the script can read which user the API runs as.
 5. **Dry run**, and read what it says it will do:
    ```bash
    cd ~/homeops/infra/storage
-   sudo ./setup-storage.sh /dev/disk/by-id/<first>-part1 /dev/disk/by-id/<second>-part1
+   sudo ./setup-storage.sh /dev/disk/by-uuid/<first> /dev/disk/by-uuid/<second>
    ```
+   One drive also works; pass only that one. Check that each line shows the
+   size and label you expect.
 6. **Apply.** This erases the drives; it asks you to type each one's name.
    ```bash
-   sudo ./setup-storage.sh --apply /dev/disk/by-id/<first>-part1 /dev/disk/by-id/<second>-part1
+   sudo ./setup-storage.sh --apply /dev/disk/by-uuid/<first> /dev/disk/by-uuid/<second>
    ```
-   `/etc/fstab` is backed up next to itself first.
+   `/etc/fstab` is backed up next to itself first. Old `fstab` lines for drives
+   you did **not** pass stay as they are: add `nofail` or comment them out, or a
+   missing drive can stop the server booting.
 7. **Turn it on** in `infra/.env`, then restart:
    ```ini
    COMPOSE_FILE=docker-compose.yml:docker-compose.storage.yml
+   # with one drive only (the default is disk1,disk2):
+   # STORAGE_DISKS=disk1
    ```
    ```bash
    cd ~/homeops/infra && docker compose up -d --build
