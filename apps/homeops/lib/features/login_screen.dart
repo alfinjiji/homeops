@@ -7,9 +7,11 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../src/api_client.dart';
+import '../src/sync/net_bridge.dart';
 import '../src/theme.dart';
 import '../src/update_check.dart';
 import '../src/widgets.dart';
+import 'pair_screen.dart';
 import 'update_banner.dart';
 
 /// Reachability probe for the server URL field: GET `<url>/health`.
@@ -67,6 +69,9 @@ class LoginScreen extends StatefulWidget {
   final VoidCallback onLoggedIn;
   final void Function(String newBaseUrl) onBaseUrlChanged;
 
+  /// Pairs this device from a QR payload (null hides the option).
+  final Future<String?> Function(PairingInfo info)? onPair;
+
   /// Test overrides for the logged-out update check and connection test.
   final Future<UpdateInfo?> Function(String currentVersion)? updateCheck;
   final Future<(bool, String)> Function(String url)? testConnection;
@@ -77,6 +82,7 @@ class LoginScreen extends StatefulWidget {
     required this.api,
     required this.onLoggedIn,
     required this.onBaseUrlChanged,
+    this.onPair,
     this.updateCheck,
     this.testConnection,
     this.appVersionOverride,
@@ -356,6 +362,21 @@ class _LoginScreenState extends State<LoginScreen> {
                           )
                         : Text(_inviteMode ? 'Join household' : 'Log in'),
                   ),
+                  if (widget.onPair != null) ...[
+                    const SizedBox(height: 8),
+                    TextButton.icon(
+                      key: const ValueKey('pair-device'),
+                      onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                        builder: (_) => PairScreen(onPair: (info) async {
+                          final err = await widget.onPair!(info);
+                          if (err == null) widget.onLoggedIn();
+                          return err;
+                        }),
+                      )),
+                      icon: const Icon(Icons.qr_code_scanner, size: 18),
+                      label: const Text('Pair with QR code'),
+                    ),
+                  ],
                   const SizedBox(height: 20),
                   _ConnectionCard(
                     key: ValueKey(widget.api.baseUrl),

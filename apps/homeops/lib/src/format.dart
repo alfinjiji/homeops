@@ -59,3 +59,15 @@ DateTime? parseDateTime(Object? v) {
 }
 
 String isoDate(DateTime d) => Dates.toIsoDate(d);
+
+/// Human size: 1.2 GB, 340 MB, 12 KB.
+String formatBytes(int bytes) {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  var v = bytes.toDouble();
+  var i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return i == 0 ? '$bytes B' : '${v.toStringAsFixed(v >= 100 ? 0 : 1)} ${units[i]}';
+}

@@ -12,7 +12,11 @@ import 'grocery.dart';
 import 'helpers.dart';
 import 'household.dart';
 import 'docker_client.dart';
+import 'devices.dart';
+import 'host_health.dart';
+import 'media.dart';
 import 'notes_reminders.dart';
+import 'usage.dart';
 import 'server_handler.dart';
 
 const String apiVersion = '0.1.0';
@@ -28,8 +32,13 @@ class HomeOpsApp {
   final HouseholdHandler household;
   final DockerClient docker;
   final HomeServerHandler server;
+  final DevicesHandler devices;
+  final MediaHandler media;
+  final HostHealthHandler hostHealth;
+  final UsageHandler usage;
 
-  HomeOpsApp(this.config, this.db, {DockerClient? dockerClient})
+  HomeOpsApp(this.config, this.db,
+      {DockerClient? dockerClient, TailscaleClient? tailscale})
       : auth = AuthService(db, config),
         bills = BillsHandler(db, config, AuthService(db, config)),
         grocery = GroceryHandler(db, AuthService(db, config)),
@@ -40,7 +49,18 @@ class HomeOpsApp {
         server = HomeServerHandler(
             db, config, AuthService(db, config),
             dockerClient ??
-                HttpDockerClient(Uri.parse(config.dockerApiUrl)));
+                HttpDockerClient(Uri.parse(config.dockerApiUrl))),
+        devices = DevicesHandler(db, config, AuthService(db, config),
+            tailscale ?? _tailscaleFromConfig(config)),
+        media = MediaHandler(db, config, AuthService(db, config)),
+        hostHealth = HostHealthHandler(db, config, AuthService(db, config)),
+        usage = UsageHandler(db, AuthService(db, config));
+
+  static TailscaleClient? _tailscaleFromConfig(Config c) {
+    final id = c.tailscaleClientId, secret = c.tailscaleClientSecret;
+    if (id == null || secret == null) return null;
+    return HttpTailscaleClient(id, secret, tailnet: c.tailnet);
+  }
 
   AuthService get _auth => bills.auth;
 
@@ -74,7 +94,7 @@ class HomeOpsApp {
 
   Response _cors(Response r) => r.change(headers: {
         'access-control-allow-origin': '*',
-        'access-control-allow-headers': 'authorization,content-type',
+        'access-control-allow-headers': 'authorization,content-type,upload-offset,range',
         'access-control-allow-methods': 'GET,POST,PATCH,DELETE,OPTIONS',
       });
 
@@ -135,6 +155,15 @@ class HomeOpsApp {
         reqString(b, 'password'),
       );
       return jsonOk(res.toJson(), status: 201);
+    }
+
+    // Device pairing exchanges a single-use code, so it is public too.
+    if (seg.length == 2 && seg[0] == 'devices' && seg[1] == 'pair' && m == 'POST') {
+      return devices.pair(req);
+    }
+    // The host agent authenticates with its own token, not a user session.
+    if (seg.length == 2 && seg[0] == 'agent' && seg[1] == 'samples' && m == 'POST') {
+      return hostHealth.ingest(req);
     }
 
     // ---- everything below requires auth ----
@@ -271,6 +300,66 @@ class HomeOpsApp {
         }
         if (seg.length == 4 && seg[1] == 'services' && m == 'POST') {
           return server.action(req, user, seg[2], seg[3]);
+        }
+        if (seg.length == 2 && seg[1] == 'health' && m == 'GET') {
+          return hostHealth.health(req, user);
+        }
+        break;
+      case 'devices':
+        if (seg.length == 1 && m == 'GET') return devices.list(req, user);
+        if (seg.length == 2 && seg[1] == 'pairing' && m == 'POST') {
+          return devices.createPairing(req, user);
+        }
+        if (seg.length == 2 && m == 'DELETE') return devices.revoke(req, user, seg[1]);
+        break;
+      case 'media':
+        if (seg.length == 1 && m == 'GET') return media.list(req, user);
+        if (seg.length == 2 && seg[1] == 'summary' && m == 'GET') {
+          return media.summary(req, user);
+        }
+        if (seg.length == 2 && seg[1] == 'verify' && m == 'POST') {
+          return media.verify(req, user);
+        }
+        if (seg.length == 2 && seg[1] == 'settings') {
+          if (m == 'GET') return media.getSettings(req, user);
+          if (m == 'PATCH') return media.patchSettings(req, user);
+        }
+        if (seg.length == 2 && seg[1] == 'uploads' && m == 'POST') {
+          return media.createUpload(req, user);
+        }
+        if (seg.length == 3 && seg[1] == 'uploads') {
+          if (m == 'GET') return media.uploadStatus(req, user, seg[2]);
+          if (m == 'PATCH') return media.appendChunk(req, user, seg[2]);
+        }
+        if (seg.length == 4 && seg[1] == 'uploads' && seg[3] == 'complete' && m == 'POST') {
+          return media.complete(req, user, seg[2]);
+        }
+        if (seg.length == 2) {
+          if (m == 'GET') return media.getOne(req, user, seg[1]);
+          if (m == 'PATCH') return media.patch(req, user, seg[1]);
+          if (m == 'DELETE') return media.delete(req, user, seg[1]);
+        }
+        if (seg.length == 3 && seg[2] == 'file' && m == 'GET') {
+          return media.file(req, user, seg[1]);
+        }
+        if (seg.length == 3 && seg[2] == 'thumb' && m == 'GET') {
+          return media.thumb(req, user, seg[1]);
+        }
+        break;
+      case 'usage':
+        if (seg.length == 2 && seg[1] == 'metrics') {
+          if (m == 'GET') return usage.list(req, user);
+          if (m == 'POST') return usage.create(req, user);
+        }
+        if (seg.length == 3 && seg[1] == 'metrics') {
+          if (m == 'PATCH') return usage.patch(req, user, seg[2]);
+          if (m == 'DELETE') return usage.delete(req, user, seg[2]);
+        }
+        if (seg.length == 4 && seg[1] == 'metrics' && seg[3] == 'series' && m == 'GET') {
+          return usage.series(req, user, seg[2]);
+        }
+        if (seg.length == 4 && seg[1] == 'metrics' && seg[3] == 'readings' && m == 'POST') {
+          return usage.addReading(req, user, seg[2]);
         }
         break;
       case 'receipts':

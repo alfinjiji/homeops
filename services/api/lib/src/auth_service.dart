@@ -72,6 +72,23 @@ class AuthService {
     return AuthResult(_accessToken(u), refresh, u, await _memberships(u.id));
   }
 
+  /// Issues a session for a freshly paired device (the pairing code already
+  /// proved the admin approved it). Returns the session family so the device
+  /// can be revoked later.
+  Future<(AuthResult, String)> issueDeviceSession(
+      String userId, String deviceLabel) async {
+    final row = await db.queryOne(
+        'SELECT id, email, display_name, timezone, is_active FROM users WHERE id = @id',
+        {'id': userId});
+    if (row == null || row['is_active'] != true) {
+      throw ApiException.unauthorized('account inactive');
+    }
+    final user = AuthUser(row['id'].toString(), row['email'].toString(),
+        row['display_name'].toString(), row['timezone'] as String?);
+    final family = _uuidFromSeed(randomToken(16));
+    return (await _issueSession(user, family, deviceLabel), family);
+  }
+
   Future<AuthResult> login(String email, String password, String ip, {String? device}) async {
     final key = '${email.trim().toLowerCase()}|$ip';
     if (!loginLimiter.allow(key, _now())) throw ApiException.tooManyRequests();

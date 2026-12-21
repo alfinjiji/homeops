@@ -41,6 +41,15 @@ services:
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
       BOOTSTRAP_ADMIN_NAME: ${BOOTSTRAP_ADMIN_NAME:-Admin}
       RECEIPTS_DIR: /data/receipts
+      # Phases 4-6: media library, host agent, anywhere access.
+      MEDIA_DIR: /data/media
+      AGENT_TOKEN: ${AGENT_TOKEN:-}
+      TS_OAUTH_CLIENT_ID: ${TS_OAUTH_CLIENT_ID:-}
+      TS_OAUTH_CLIENT_SECRET: ${TS_OAUTH_CLIENT_SECRET:-}
+      TS_TAILNET: ${TS_TAILNET:--}
+      SERVER_TAILNET_HOST: ${SERVER_TAILNET_HOST:-}
+      SERVER_LAN_URL: ${SERVER_LAN_URL:-}
+      SERVER_CERT_FINGERPRINT: ${SERVER_CERT_FINGERPRINT:-}
       # Phase 2 server panel: talk only to the socket-proxy, never the socket.
       DOCKER_API_URL: http://docker-proxy:2375
       DOCKER_ALLOW_LIST: ${DOCKER_ALLOW_LIST:-}
@@ -48,6 +57,7 @@ services:
       DOCKER_DISK_ALERT_BYTES: ${DOCKER_DISK_ALERT_BYTES:-0}
     volumes:
       - receipts:/data/receipts
+      - ${MEDIA_HOST_DIR:-media}:/data/media
     depends_on:
       db:
         condition: service_healthy
@@ -94,6 +104,55 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks: [homeops]
 
+  # Phase 4 (optional): this server joins your tailnet as `homelab-01` so the
+  # apps can reach it from anywhere with no VPN app. It shares Caddy's network
+  # namespace and forwards tailnet port 443 to Caddy. Enable with
+  # `docker compose --profile anywhere up -d`; see docs/runbooks/anywhere-access.md.
+  tailscale:
+    image: tailscale/tailscale:stable
+    profiles: ["anywhere"]
+    restart: unless-stopped
+    network_mode: service:caddy
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:?set TS_AUTHKEY (tagged tag:homeops-server) in infra/.env}
+      TS_HOSTNAME: ${TS_HOSTNAME:-homelab-01}
+      TS_EXTRA_ARGS: --advertise-tags=tag:homeops-server
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"
+      TS_SERVE_CONFIG: /config/serve.json
+    volumes:
+      - tailscale_state:/var/lib/tailscale
+      - ./tailscale/serve.json:/config/serve.json:ro
+    depends_on:
+      - caddy
+
+  # Phase 6 (optional): host health sampler (CPU, memory, temperature, battery,
+  # disks, network) pushed to the API every minute. Read-only host mounts.
+  # Enable with `docker compose --profile health up -d`.
+  agent:
+    build:
+      context: ..
+      dockerfile: services/api/Dockerfile
+    profiles: ["health"]
+    restart: unless-stopped
+    command: ["/usr/local/bin/homeops-agent"]
+    environment:
+      HOMEOPS_API_URL: http://api:8080
+      AGENT_TOKEN: ${AGENT_TOKEN:?set AGENT_TOKEN in infra/.env}
+      HOSTNAME_LABEL: ${DOCKER_HOST_NAME:-home-server}
+      PROC_ROOT: /host/proc
+      SYS_ROOT: /host/sys
+      DISK_PATHS: /host/root
+      HOST_ROOT_PREFIX: /host/root
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/root:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [homeops]
+
   # One-shot backup tool: `docker compose --profile backup run --rm backup`
   # (see docs/runbooks/backup-restore.md). Mount an off-host directory to
   # BACKUPS_HOST_DIR in .env to keep dumps off this machine entirely.
@@ -120,6 +179,8 @@ volumes:
   caddy_data:
   caddy_config:
   backups:
+  media:
+  tailscale_state:
 
 networks:
   homeops:

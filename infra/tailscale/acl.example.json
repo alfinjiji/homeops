@@ -1,0 +1,12 @@
+{
+  // Example tailnet policy for HomeOps. Merge into your existing policy in the
+  // Tailscale admin console (Access controls). Clients (phones, desktops) may
+  // reach ONLY the HomeOps server on port 443 — not each other, not anything else.
+  "tagOwners": {
+    "tag:homeops-server": ["autogroup:admin"],
+    "tag:homeops-client": ["autogroup:admin"]
+  },
+  "acls": [
+    { "action": "accept", "src": ["tag:homeops-client"], "dst": ["tag:homeops-server:443"] }
+  ]
+}
