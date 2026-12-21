@@ -19,12 +19,16 @@ class SettingsScreen extends StatefulWidget {
   final ApiClient api;
   final VoidCallback onLogout;
   final void Function(String newBaseUrl) onBaseUrlChanged;
+  final String? awayUrl;
+  final void Function(String url)? onAwayUrlChanged;
 
   const SettingsScreen({
     super.key,
     required this.api,
     required this.onLogout,
     required this.onBaseUrlChanged,
+    this.awayUrl,
+    this.onAwayUrlChanged,
   });
 
   @override
@@ -34,6 +38,7 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   late Future<(Household, List<Member>)> _future;
   final _urlCtrl = TextEditingController();
+  late final _awayCtrl = TextEditingController(text: widget.awayUrl ?? '');
 
   @override
   void initState() {
@@ -69,6 +74,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
     widget.onBaseUrlChanged(url);
     _snack('Server URL saved. Reconnecting…');
+  }
+
+  void _saveAway() {
+    final url = _awayCtrl.text.trim().replaceAll(RegExp(r'/+$'), '');
+    if (url.isNotEmpty && !url.startsWith('http')) {
+      _snack('Enter a valid http(s) URL');
+      return;
+    }
+    widget.onAwayUrlChanged?.call(url);
+    _snack(url.isEmpty ? 'Away address cleared' : 'Away address saved');
   }
 
   static String _role(String? role) => role == 'admin' ? 'Admin' : 'Member';
@@ -238,6 +253,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       child: const Text('Save server URL'),
                     ),
                   ),
+                  if (widget.onAwayUrlChanged != null) ...[
+                    const SizedBox(height: 20),
+                    TextField(
+                      key: const ValueKey('away-url'),
+                      controller: _awayCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Away-from-home address (optional)',
+                        hintText: 'https://homelab-01.your-tailnet.ts.net',
+                        prefixIcon: Icon(Icons.public),
+                      ),
+                      keyboardType: TextInputType.url,
+                      onSubmitted: (_) => _saveAway(),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Used when your home address does not answer. Leave empty to let the server tell the app. Works with the Tailscale app turned on.',
+                      style: context.caption,
+                    ),
+                    const SizedBox(height: 12),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: OutlinedButton(
+                        key: const ValueKey('save-away'),
+                        onPressed: _saveAway,
+                        child: const Text('Save away address'),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

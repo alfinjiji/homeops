@@ -253,30 +253,86 @@ class RouteResolver {
     }
   }
 
+  /// A fixed away-from-home address the user typed in Settings (optional).
+  String? awayOverride;
+
+  DateTime? _lastRecover;
+  Future<bool>? _recovering;
+
+  void _use(String? url, Map<String, String> headers, SyncRoute r) {
+    api.routeUrl = url;
+    api.extraHeaders.remove('x-homeops-net-token');
+    api.extraHeaders.addAll(headers);
+    route.value = r;
+  }
+
+  /// The addresses worth trying when the home address does not answer, in
+  /// order: a typed override, then the server's private-network name over
+  /// HTTPS. Reaching these directly works whenever the device is already on
+  /// the tailnet (the Tailscale app, or any VPN) — no embedded node needed.
+  List<String> get _awayCandidates {
+    final host = pairing?.tailnetHost ?? '';
+    final o = awayOverride?.trim() ?? '';
+    return [
+      if (o.isNotEmpty) o.replaceAll(RegExp(r'/+$'), ''),
+      if (host.isNotEmpty) 'https://$host',
+    ];
+  }
+
   /// Re-evaluates the route. Call on start, on network changes and before a sync.
   Future<SyncRoute> resolve() async {
-    final lan = (pairing?.lanUrl.isNotEmpty ?? false) ? pairing!.lanUrl : homeUrl;
-    if (await _probe(lan, const {}, probeTimeout)) {
-      api.routeUrl = lan == api.baseUrl ? null : lan;
-      api.extraHeaders.remove('x-homeops-net-token');
-      return route.value = SyncRoute.lan;
+    // 1. Home: the saved address, then the server's advertised home address.
+    final homes = <String>{homeUrl, if (pairing?.lanUrl.isNotEmpty ?? false) pairing!.lanUrl};
+    for (final h in homes) {
+      if (await _probe(h, const {}, probeTimeout)) {
+        _use(h == api.baseUrl ? null : h, const {}, SyncRoute.lan);
+        return SyncRoute.lan;
+      }
     }
+    // 2. Away, device already on the tailnet.
+    for (final u in _awayCandidates) {
+      if (await _probe(u, const {}, const Duration(seconds: 5))) {
+        _use(u, const {}, SyncRoute.tunnel);
+        return SyncRoute.tunnel;
+      }
+    }
+    // 3. Away, through the embedded node (paired devices).
     final host = pairing?.tailnetHost ?? '';
     if (bridge.available && host.isNotEmpty) {
       try {
         final ep = await bridge.start(tailnetHost: host, authKey: _pendingAuthKey, deviceName: deviceName);
         if (ep != null && await _probe(ep.baseUrl, ep.headers, const Duration(seconds: 8))) {
           _pendingAuthKey = null; // single-use key is spent once the node is up
-          api.routeUrl = ep.baseUrl;
-          api.extraHeaders.addAll(ep.headers);
-          return route.value = SyncRoute.tunnel;
+          _use(ep.baseUrl, ep.headers, SyncRoute.tunnel);
+          return SyncRoute.tunnel;
         }
       } catch (_) {
         // fall through to "not reachable"
       }
     }
-    api.routeUrl = null;
-    api.extraHeaders.remove('x-homeops-net-token');
-    return route.value = SyncRoute.none;
+    _use(null, const {}, SyncRoute.none);
+    return SyncRoute.none;
+  }
+
+  /// For a failed request: look for another way to the server. True when a
+  /// working route was found that differs from the one that just failed.
+  /// Rate-limited, and concurrent callers share one attempt.
+  Future<bool> recover() {
+    final running = _recovering;
+    if (running != null) return running;
+    final last = _lastRecover;
+    if (last != null && DateTime.now().difference(last) < const Duration(seconds: 8)) {
+      return Future.value(false);
+    }
+    final before = api.routeUrl;
+    return _recovering = () async {
+      try {
+        final r = await resolve();
+        return r != SyncRoute.none && api.routeUrl != before;
+      } finally {
+        _lastRecover = DateTime.now();
+        _recovering = null;
+      }
+    }();
   }
 }

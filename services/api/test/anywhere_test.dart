@@ -163,6 +163,14 @@ void main() {
 
     // ------------------------------------------------------------ devices
     group('pairing', () {
+      test('connection info is available to any signed-in member', () async {
+        final r = await call('GET', '/devices/connection', token: m1);
+        expect(r.$1, 200);
+        expect(r.$2.containsKey('tailnet_host'), isTrue);
+        expect(r.$2.containsKey('lan_url'), isTrue);
+        expect((await call('GET', '/devices/connection')).$1, 401);
+      });
+
       test('pair once, device works, single-use, revoke kills the session', () async {
         final p = await call('POST', '/devices/pairing', token: m1, body: {});
         expect(p.$1, 201, reason: p.$2.toString());

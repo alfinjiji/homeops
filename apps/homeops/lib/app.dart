@@ -48,6 +48,8 @@ class HomeOpsRoot extends StatefulWidget {
   State<HomeOpsRoot> createState() => _HomeOpsRootState();
 }
 
+const Object _keep = Object();
+
 class _HomeOpsRootState extends State<HomeOpsRoot> {
   final OfflineCache _cache = OfflineCache();
   late final LocalNotifications _notifications = LocalNotifications();
@@ -79,7 +81,44 @@ class _HomeOpsRootState extends State<HomeOpsRoot> {
     } catch (_) {}
     final api = _api = _watch(ApiClient(baseUrl: baseUrl, cache: _cache));
     await _setUpRoute(api);
-    return api.restoreSession();
+    final ok = await api.restoreSession();
+    if (ok) unawaited(_learnConnection(api));
+    return ok;
+  }
+
+  Future<Map<String, Object?>> _settings() async {
+    final d = (await _cache.read('settings'))?.data;
+    return d is Map ? d.cast<String, Object?>() : <String, Object?>{};
+  }
+
+  Future<void> _saveSettings({String? url, Object? away = _keep}) async {
+    final m = await _settings();
+    if (url != null) m['api_base_url'] = url;
+    if (!identical(away, _keep)) m['away_url'] = away;
+    await _cache.save('settings', m);
+  }
+
+  /// Asks the server where it can be reached from away, so a signed-in app
+  /// (even one set up with only the home address) learns it by itself.
+  Future<void> _learnConnection(ApiClient api) async {
+    try {
+      final c = await api.getConnectionInfo();
+      if (c.tailnetHost.isEmpty || c.tailnetHost.contains('<')) return;
+      final info = PairingInfo(code: '', lanUrl: c.lanUrl, tailnetHost: c.tailnetHost);
+      await _cache.save('pairing', info.toStored());
+      if (_api == api) {
+        _resolver?.pairing = info;
+        await _resolver?.resolve();
+      }
+    } catch (_) {
+      // Not reachable right now, or an older server: nothing to learn.
+    }
+  }
+
+  Future<void> _onAwayUrlChanged(String url) async {
+    await _saveSettings(away: url.isEmpty ? null : url);
+    _resolver?.awayOverride = url;
+    await _resolver?.resolve();
   }
 
   /// Wires the home/tunnel route chooser (and the sync controller on top of
@@ -106,6 +145,9 @@ class _HomeOpsRootState extends State<HomeOpsRoot> {
     } else if (stored != null) {
       resolver.pairing = stored;
     }
+    final away = (await _settings())['away_url'];
+    if (away is String) resolver.awayOverride = away;
+    api.onUnreachable = resolver.recover;
     _resolver = resolver;
     final conditions = PluginDeviceConditions();
     _sync = SyncController(
@@ -115,7 +157,7 @@ class _HomeOpsRootState extends State<HomeOpsRoot> {
       cache: _cache,
       resolver: resolver,
     );
-    if (stored != null || fresh != null) await resolver.resolve();
+    await resolver.resolve();
     _netSub = conditions.changes.listen((_) => resolver.resolve());
   }
 
@@ -146,7 +188,7 @@ class _HomeOpsRootState extends State<HomeOpsRoot> {
     } catch (e) {
       return friendlyError(e);
     }
-    await _cache.save('settings', {'api_base_url': url});
+    await _saveSettings(url: url);
     await _cache.save('pairing', info.toStored());
     if (mounted) {
       setState(() {
@@ -177,7 +219,7 @@ class _HomeOpsRootState extends State<HomeOpsRoot> {
   }
 
   Future<void> _onBaseUrlChanged(String url) async {
-    await _cache.save('settings', {'api_base_url': url});
+    await _saveSettings(url: url);
     final client = _watch(ApiClient(baseUrl: url, cache: _cache));
     await _cache.save('pairing', null); // a different server: forget the tunnel
     await _setUpRoute(client);
@@ -214,9 +256,12 @@ class _HomeOpsRootState extends State<HomeOpsRoot> {
           if (snap.data != true) {
             return LoginScreen(
               api: api,
-              onLoggedIn: () => setState(() {
-                _session = Future.value(true);
-              }),
+              onLoggedIn: () {
+                unawaited(_learnConnection(api));
+                setState(() {
+                  _session = Future.value(true);
+                });
+              },
               onBaseUrlChanged: _onBaseUrlChanged,
               // Pairing sets up the private tunnel, which a browser cannot run.
               onPair: kIsWeb ? null : _pair,
@@ -230,6 +275,8 @@ class _HomeOpsRootState extends State<HomeOpsRoot> {
               _session = _api!.restoreSession();
             }),
             onBaseUrlChanged: _onBaseUrlChanged,
+            awayUrl: _resolver?.awayOverride,
+            onAwayUrlChanged: _onAwayUrlChanged,
           );
         },
       ),
@@ -244,6 +291,10 @@ class AppShell extends StatefulWidget {
   final VoidCallback onLogout;
   final void Function(String newBaseUrl) onBaseUrlChanged;
 
+  /// Optional address to use away from home (Settings). Null = automatic.
+  final String? awayUrl;
+  final void Function(String url)? onAwayUrlChanged;
+
   /// Test overrides for the startup update check; null = real checker +
   /// PackageInfo version.
   final Future<UpdateInfo?> Function(String currentVersion)? updateCheck;
@@ -256,6 +307,8 @@ class AppShell extends StatefulWidget {
     required this.notifications,
     required this.onLogout,
     required this.onBaseUrlChanged,
+    this.awayUrl,
+    this.onAwayUrlChanged,
     this.updateCheck,
     this.appVersionOverride,
   });
@@ -420,6 +473,8 @@ class _AppShellState extends State<AppShell> {
           api: widget.api,
           onLogout: widget.onLogout,
           onBaseUrlChanged: widget.onBaseUrlChanged,
+          awayUrl: widget.awayUrl,
+          onAwayUrlChanged: widget.onAwayUrlChanged,
         );
     }
   }
