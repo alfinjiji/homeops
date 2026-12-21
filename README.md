@@ -38,14 +38,14 @@ Phone and desktop apps can back up photos/videos to the server (shared household
 
 ### Optional: web app, drive health and power
 
-`./infra/web/fetch-web.sh` installs the browser version of the app at `/app/` (add it to an iPhone Home Screen), and `sudo ./infra/host/install.sh` adds drive health, power and backup status to **Server → Health**. See [`docs/runbooks/web-app.md`](docs/runbooks/web-app.md).
+`./infra/web/fetch-web.sh` installs the browser version of the app at `/app/` (add it to an iPhone Home Screen), and `sudo ./infra/host/install.sh` adds drive health, power and backup status to **Server → Health**, and fills **Server → System** and **Tasks**. See [`docs/runbooks/web-app.md`](docs/runbooks/web-app.md) and [`docs/runbooks/server-monitoring.md`](docs/runbooks/server-monitoring.md).
 
 ### Upgrading the server
 
 ```bash
 git pull && cd infra && docker compose up -d --build
 ./web/fetch-web.sh                 # if you use the web app
-sudo ./host/install.sh             # if you use the status script and it changed
+sudo ./host/install.sh             # if you use the host scripts and they changed
 ```
 
 Database changes apply when the API starts. Take a backup first.
