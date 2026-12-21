@@ -1,13 +1,18 @@
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../src/api_client.dart';
 import '../src/format.dart';
+import '../src/media_cache.dart';
 import '../src/models_media.dart';
 import '../src/sync/sync_controller.dart';
 import '../src/theme.dart';
 import '../src/widgets.dart';
+import 'media_viewer.dart';
+
+enum _Show { all, photos, videos, mine }
 
 /// Shared household library. Private items show a lock and are only ever
 /// returned by the server to their owner.
@@ -15,29 +20,43 @@ class GalleryScreen extends StatefulWidget {
   final ApiClient api;
   final SyncController sync;
   final VoidCallback onOpenSync;
-  const GalleryScreen({super.key, required this.api, required this.sync, required this.onOpenSync});
+  const GalleryScreen({
+    super.key,
+    required this.api,
+    required this.sync,
+    required this.onOpenSync,
+  });
 
   @override
   State<GalleryScreen> createState() => _GalleryScreenState();
 }
 
-class _GalleryScreenState extends State<GalleryScreen> {
-  final List<MediaItem> _items = [];
-  final _thumbs = <String, Future<Uint8List>>{};
+class _GalleryScreenState extends State<GalleryScreen> implements MediaSource {
+  @override
+  final List<MediaItem> items = [];
+  late final _cache = MediaCache(widget.api);
+  final _scroll = ScrollController();
+
   String? _cursor;
+  _Show _show = _Show.all;
   String? _folder;
   MediaSummary? _summary;
+
+  /// First page of the current filter is on its way.
   bool _loading = true;
-  bool _more = false;
   Object? _error;
-  final _scroll = ScrollController();
+
+  /// Loading the next page, or why it failed.
+  Future<void>? _more;
+  Object? _moreError;
+
+  /// Bumped on every reload, so a late reply for an old filter is dropped.
+  int _generation = 0;
 
   @override
   void initState() {
     super.initState();
-    _scroll.addListener(() {
-      if (_scroll.position.extentAfter < 600) _loadMore();
-    });
+    _scroll.addListener(_fill);
     _reload();
   }
 
@@ -47,28 +66,43 @@ class _GalleryScreenState extends State<GalleryScreen> {
     super.dispose();
   }
 
+  Future<MediaPage> _page(String? cursor) => widget.api.getMediaPage(
+    cursor: cursor,
+    folder: _folder,
+    kind: switch (_show) {
+      _Show.photos => 'photo',
+      _Show.videos => 'video',
+      _ => null,
+    },
+    mine: _show == _Show.mine,
+  );
+
   Future<void> _reload() async {
+    final generation = ++_generation;
     setState(() {
       _loading = true;
       _error = null;
+      _moreError = null;
+      _more = null;
     });
     try {
       final r = await Future.wait<dynamic>([
-        widget.api.getMediaPage(folder: _folder),
+        _page(null),
         widget.api.getMediaSummary(),
       ]);
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       final page = r[0] as MediaPage;
       setState(() {
-        _items
+        items
           ..clear()
           ..addAll(page.items);
         _cursor = page.nextCursor;
         _summary = r[1] as MediaSummary;
         _loading = false;
       });
+      _fillAfterFrame();
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       setState(() {
         _error = e;
         _loading = false;
@@ -76,284 +110,457 @@ class _GalleryScreenState extends State<GalleryScreen> {
     }
   }
 
-  Future<void> _loadMore() async {
-    if (_cursor == null || _more) return;
-    _more = true;
+  @override
+  Future<void> loadMore() {
+    if (_cursor == null || _loading) return Future.value();
+    return _more ??= _nextPage(_generation);
+  }
+
+  Future<void> _nextPage(int generation) async {
+    // Let [_more] be assigned before anything here can clear it.
+    await null;
+    if (!mounted) return;
+    setState(() => _moreError = null);
     try {
-      final page = await widget.api.getMediaPage(cursor: _cursor, folder: _folder);
-      if (!mounted) return;
+      final page = await _page(_cursor);
+      if (!mounted || generation != _generation) return;
       setState(() {
-        _items.addAll(page.items);
+        items.addAll(page.items);
         _cursor = page.nextCursor;
+        _more = null;
       });
-    } catch (_) {
-      // keep what we have; pull to refresh retries
-    } finally {
-      _more = false;
+      _fillAfterFrame();
+    } catch (e) {
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _moreError = e;
+        _more = null;
+      });
     }
   }
 
-  Future<Uint8List> _thumb(MediaItem m) => _thumbs.putIfAbsent(m.id, () => widget.api.getMediaBytes(m.id, thumb: true));
+  /// Loads ahead when the end is close, including when a page is too short to
+  /// scroll at all.
+  void _fill() {
+    if (_moreError == null &&
+        _scroll.hasClients &&
+        _scroll.position.extentAfter < 800) {
+      loadMore();
+    }
+  }
+
+  void _fillAfterFrame() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted) _fill();
+  });
+
+  @override
+  void replace(String id, MediaItem? updated) {
+    if (!mounted) return;
+    final i = items.indexWhere((x) => x.id == id);
+    if (i < 0) return;
+    setState(() {
+      if (updated == null) {
+        items.removeAt(i);
+      } else {
+        items[i] = updated;
+      }
+    });
+    // Counts in the header changed.
+    widget.api.getMediaSummary().then((s) {
+      if (mounted) setState(() => _summary = s);
+    }, onError: (_) {});
+  }
 
   /// Backed up from *this* device, as far as we know.
-  bool _onThisDevice(MediaItem m) => m.sha256 != null && widget.sync.store.uploaded.containsValue(m.sha256);
+  bool _onThisDevice(MediaItem m) =>
+      m.sha256 != null && widget.sync.store.uploaded.containsValue(m.sha256);
+
+  void _open(int index) => openMediaViewer(
+    context,
+    api: widget.api,
+    cache: _cache,
+    source: this,
+    index: index,
+    onThisDevice: _onThisDevice,
+  );
+
+  void _pick(_Show show, String? folder) {
+    _show = show;
+    _folder = folder;
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    _reload();
+  }
+
+  bool get _filtered => _show != _Show.all || _folder != null;
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const LoadingList();
-    if (_error != null) return ErrorState(message: friendlyError(_error), onRetry: _reload);
-    final folders = _summary?.folders ?? const [];
-    final header = <Widget>[
-      PageHeader(
-        title: 'Gallery',
-        subtitle: _summary == null
-            ? null
-            : '${_summary!.count} items · ${formatBytes(_summary!.sizeBytes)} on your home server',
-        actions: [
-          if (!kIsWeb)
-            IconButton.outlined(onPressed: widget.onOpenSync, tooltip: 'Sync settings', icon: const Icon(Icons.cloud_sync_outlined)),
-        ],
-      ),
-      if (folders.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: Wrap(spacing: 8, runSpacing: 8, children: [
-            ChoiceChip(
-              label: const Text('All'),
-              selected: _folder == null,
-              onSelected: (_) {
-                _folder = null;
-                _reload();
-              },
-            ),
-            for (final f in folders)
-              ChoiceChip(
-                label: Text('${f.folder} · ${f.count}'),
-                selected: _folder == f.folder,
-                onSelected: (_) {
-                  _folder = f.folder;
-                  _reload();
-                },
+    return LayoutBuilder(
+      builder: (context, box) {
+        final wide = box.maxWidth >= kWideBreakpoint;
+        // Phones run photos edge to edge; wider windows keep a margin.
+        final gutter = wide ? math.max(32.0, (box.maxWidth - 1400) / 2) : 0.0;
+        final textGutter = wide ? gutter : 16.0;
+        return RefreshIndicator(
+          onRefresh: _reload,
+          child: CustomScrollView(
+            controller: _scroll,
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              SliverPadding(
+                padding: EdgeInsets.only(top: wide ? 28 : 16),
+                sliver: SliverToBoxAdapter(child: _header(textGutter)),
               ),
-          ]),
+              ..._body(box.maxWidth - gutter * 2, gutter, textGutter, wide),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  List<Widget> _body(
+    double width,
+    double gutter,
+    double textGutter,
+    bool wide,
+  ) {
+    final gap = wide ? 6.0 : 2.0;
+    final columns = math.max(3, (width / (wide ? 180 : 125)).floor());
+    final grid = SliverGridDelegateWithFixedCrossAxisCount(
+      crossAxisCount: columns,
+      mainAxisSpacing: gap,
+      crossAxisSpacing: gap,
+    );
+    SliverPadding padded(Widget sliver) => SliverPadding(
+      padding: EdgeInsets.symmetric(horizontal: gutter),
+      sliver: sliver,
+    );
+
+    if (_error != null) {
+      return [
+        SliverFillRemaining(
+          hasScrollBody: true,
+          child: ErrorState(message: friendlyError(_error), onRetry: _reload),
         ),
-      const SizedBox(height: 12),
-    ];
-    if (_items.isEmpty) {
-      return Column(children: [
-        PageHeaderBar(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: header)),
-        Expanded(
-          child: EmptyState(
-            icon: Icons.photo_library_outlined,
-            title: 'No photos yet',
-            message: kIsWeb
-                ? 'Photos and videos backed up from the Android and desktop apps appear here.'
-                : 'Choose folders in Sync and your photos and videos will appear here once backed up.',
-            actionLabel: kIsWeb ? null : 'Open Sync',
-            onAction: kIsWeb ? null : widget.onOpenSync,
+      ];
+    }
+    if (_loading && items.isEmpty) {
+      return [
+        const SliverToBoxAdapter(child: SizedBox(height: 16)),
+        padded(
+          SliverGrid.builder(
+            gridDelegate: grid,
+            itemCount: columns * 4,
+            itemBuilder: (context, _) => Semantics(
+              label: 'Loading',
+              child: ColoredBox(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              ),
+            ),
           ),
         ),
-      ]);
+      ];
     }
-    // Group by day (items arrive newest first).
-    final groups = <String, List<MediaItem>>{};
-    for (final m in _items) {
-      groups.putIfAbsent(formatDate(m.takenAt.toLocal()), () => []).add(m);
-    }
-    final cols = (MediaQuery.sizeOf(context).width / 130).floor().clamp(3, 8);
-    return RefreshIndicator(
-      onRefresh: _reload,
-      child: CustomScrollView(
-        controller: _scroll,
-        physics: const AlwaysScrollableScrollPhysics(),
-        slivers: [
-          SliverPadding(padding: const EdgeInsets.fromLTRB(16, 16, 16, 0), sliver: SliverList.list(children: header)),
-          for (final e in groups.entries) ...[
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
-              sliver: SliverToBoxAdapter(child: SectionLabel(e.key)),
-            ),
-            SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              sliver: SliverGrid.builder(
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: cols,
-                  mainAxisSpacing: 4,
-                  crossAxisSpacing: 4,
+    if (items.isEmpty) {
+      return [
+        SliverFillRemaining(
+          hasScrollBody: true,
+          child: _filtered
+              ? EmptyState(
+                  icon: Icons.filter_alt_off_outlined,
+                  title: 'Nothing here',
+                  message: 'No items match this filter.',
+                  actionLabel: 'Show everything',
+                  onAction: () => _pick(_Show.all, null),
+                )
+              : EmptyState(
+                  icon: Icons.photo_library_outlined,
+                  title: 'No photos yet',
+                  message: kIsWeb
+                      ? 'Photos and videos backed up from the Android and desktop apps appear here.'
+                      : 'Choose folders in Sync and your photos and videos will appear here once backed up.',
+                  actionLabel: kIsWeb ? null : 'Open Sync',
+                  onAction: kIsWeb ? null : widget.onOpenSync,
                 ),
-                itemCount: e.value.length,
-                itemBuilder: (_, i) => _tile(e.value[i]),
+        ),
+      ];
+    }
+
+    // Group by day (items arrive newest first).
+    final now = DateTime.now();
+    final days = <DateTime, List<int>>{};
+    for (var i = 0; i < items.length; i++) {
+      final t = items[i].takenAt.toLocal();
+      days.putIfAbsent(DateTime(t.year, t.month, t.day), () => []).add(i);
+    }
+    return [
+      for (final day in days.entries) ...[
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(textGutter, 20, textGutter, 8),
+          sliver: SliverToBoxAdapter(
+            child: Semantics(
+              header: true,
+              child: Text(
+                dayLabel(day.key, now),
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
+          ),
+        ),
+        padded(
+          SliverGrid.builder(
+            gridDelegate: grid,
+            itemCount: day.value.length,
+            itemBuilder: (_, i) {
+              final index = day.value[i];
+              return _Tile(
+                key: ValueKey('media-${items[index].id}'),
+                item: items[index],
+                cache: _cache,
+                radius: wide ? 6 : 0,
+                onTap: () => _open(index),
+              );
+            },
+          ),
+        ),
+      ],
+      SliverToBoxAdapter(child: _footer()),
+    ];
+  }
+
+  Widget _footer() {
+    if (_moreError != null) {
+      return Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          children: [
+            Text(
+              'Could not load more. ${friendlyError(_moreError)}',
+              textAlign: TextAlign.center,
+              style: context.caption,
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: () {
+                setState(() => _moreError = null);
+                loadMore();
+              },
+              child: const Text('Retry'),
+            ),
           ],
-          const SliverToBoxAdapter(child: SizedBox(height: 96)),
+        ),
+      );
+    }
+    if (_cursor != null) {
+      return const Padding(
+        padding: EdgeInsets.all(24),
+        child: Center(child: BusyIndicator()),
+      );
+    }
+    return const SizedBox(height: 96);
+  }
+
+  Widget _header(double gutter) {
+    final folders = _summary?.folders ?? const [];
+    Widget chip(String label, _Show show) => Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: ChoiceChip(
+        label: Text(label),
+        showCheckmark: false,
+        selected: _show == show,
+        onSelected: (_) => _pick(show, _folder),
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: gutter),
+          child: PageHeader(
+            title: 'Gallery',
+            subtitle: _summary == null
+                ? null
+                : '${_summary!.count} items · ${formatBytes(_summary!.sizeBytes)} on your home server',
+            actions: [
+              if (!kIsWeb)
+                IconButton.outlined(
+                  onPressed: widget.onOpenSync,
+                  tooltip: 'Sync settings',
+                  icon: const Icon(Icons.cloud_sync_outlined),
+                ),
+            ],
+          ),
+        ),
+        if (_summary != null && (_summary!.count > 0 || _filtered)) ...[
+          const SizedBox(height: 14),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            // Padding inside, so the row scrolls right to the screen's edge.
+            padding: EdgeInsets.symmetric(horizontal: gutter),
+            child: Row(
+              children: [
+                chip('All', _Show.all),
+                chip('Photos', _Show.photos),
+                chip('Videos', _Show.videos),
+                chip('Mine', _Show.mine),
+                if (folders.isNotEmpty) _folderMenu(folders),
+              ],
+            ),
+          ),
         ],
+        // Changing a filter keeps the page in place and shows progress here.
+        SizedBox(
+          height: 2,
+          child: _loading && items.isNotEmpty
+              ? const LinearProgressIndicator()
+              : null,
+        ),
+      ],
+    );
+  }
+
+  Widget _folderMenu(List<({String folder, int count})> folders) => MenuAnchor(
+    menuChildren: [
+      MenuItemButton(
+        onPressed: () => _pick(_show, null),
+        child: const Text('All folders'),
+      ),
+      for (final f in folders)
+        MenuItemButton(
+          onPressed: () => _pick(_show, f.folder),
+          trailingIcon: Text('${f.count}', style: context.caption),
+          child: Text(f.folder),
+        ),
+    ],
+    builder: (context, menu, _) => ActionChip(
+      avatar: const Icon(Icons.folder_outlined, size: 18),
+      label: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(_folder ?? 'All folders'),
+          const Icon(Icons.arrow_drop_down, size: 18),
+        ],
+      ),
+      backgroundColor: _folder == null
+          ? null
+          : Theme.of(context).colorScheme.primaryContainer,
+      onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+    ),
+  );
+}
+
+class _Tile extends StatelessWidget {
+  final MediaItem item;
+  final MediaCache cache;
+  final double radius;
+  final VoidCallback onTap;
+  const _Tile({
+    super.key,
+    required this.item,
+    required this.cache,
+    required this.radius,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: [
+        item.isVideo ? 'Video' : 'Photo',
+        formatDate(item.takenAt.toLocal()),
+        if (item.isPrivate) 'private',
+      ].join(', '),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            item.isVideo ? _video() : _photo(context),
+            if (item.isPrivate) ...[
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.bottomLeft,
+                    end: Alignment.center,
+                    colors: [Color(0x80000000), Color(0x00000000)],
+                  ),
+                ),
+              ),
+              const Positioned(
+                left: 6,
+                bottom: 6,
+                child: Icon(Icons.lock, color: Colors.white, size: 16),
+              ),
+            ],
+            // On top, so hover and press show over the picture.
+            Material(
+              type: MaterialType.transparency,
+              child: InkWell(onTap: onTap),
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _tile(MediaItem m) {
-    final colors = context.colors;
-    return InkWell(
-      key: ValueKey('media-${m.id}'),
-      onTap: () => _open(m),
-      child: Stack(fit: StackFit.expand, children: [
-        FutureBuilder<Uint8List>(
-          future: _thumb(m),
+  /// Videos have no poster, so they get a deliberate dark tile.
+  Widget _video() => const DecoratedBox(
+    decoration: BoxDecoration(
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFF3A3F4A), Color(0xFF1C1F26)],
+      ),
+    ),
+    child: Center(
+      child: Icon(Icons.play_circle_fill, color: Colors.white, size: 36),
+    ),
+  );
+
+  Widget _photo(BuildContext context) {
+    final back = Theme.of(context).colorScheme.surfaceContainerHighest;
+    // HEIC, RAW and the like have no thumbnail: name the type instead.
+    final dot = item.filename.lastIndexOf('.');
+    final noPreview = Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Icon(Icons.image_outlined, color: context.colors.muted),
+        if (dot >= 0)
+          Text(
+            item.filename.substring(dot + 1).toUpperCase(),
+            style: context.caption.copyWith(fontSize: 11),
+          ),
+      ],
+    );
+    return Hero(
+      tag: 'media-${item.id}',
+      child: ColoredBox(
+        color: back,
+        child: FutureBuilder<Uint8List>(
+          future: cache.thumb(item.id),
           builder: (_, snap) {
-            if (snap.hasData) return Image.memory(snap.data!, fit: BoxFit.cover, gaplessPlayback: true);
-            return ColoredBox(
-              color: colors.muted.withValues(alpha: 0.15),
-              child: Icon(m.isVideo ? Icons.videocam_outlined : Icons.image_outlined, color: colors.muted),
+            if (snap.hasError) return noPreview;
+            if (!snap.hasData) return const SizedBox.shrink();
+            return Image.memory(
+              snap.data!,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) => noPreview,
+              frameBuilder: (_, child, frame, sync) => sync
+                  ? child
+                  : AnimatedOpacity(
+                      opacity: frame == null ? 0 : 1,
+                      duration: const Duration(milliseconds: 200),
+                      child: child,
+                    ),
             );
           },
         ),
-        if (m.isVideo) const Positioned(right: 4, bottom: 4, child: Icon(Icons.play_circle_fill, color: Colors.white, size: 20)),
-        if (m.isPrivate)
-          const Positioned(left: 4, top: 4, child: Icon(Icons.lock, color: Colors.white, size: 16, shadows: [Shadow(blurRadius: 4)])),
-        Positioned(
-          right: 4,
-          top: 4,
-          child: Icon(
-            _onThisDevice(m) ? Icons.check_circle : Icons.cloud_done_outlined,
-            size: 16,
-            color: Colors.white,
-            shadows: const [Shadow(blurRadius: 4)],
-          ),
-        ),
-      ]),
-    );
-  }
-
-  Future<void> _open(MediaItem m) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => _Detail(
-        api: widget.api,
-        item: m,
-        mine: m.isPrivate || m.ownerId == widget.api.userId,
-        onChanged: (updated) {
-          setState(() {
-            if (updated == null) {
-              _items.removeWhere((x) => x.id == m.id);
-            } else {
-              final i = _items.indexWhere((x) => x.id == m.id);
-              if (i >= 0) _items[i] = updated;
-            }
-          });
-        },
-      ),
-    );
-  }
-}
-
-/// Opens the photo/video viewer outside the gallery (the storage file list).
-Future<void> showMediaDetail(BuildContext context, ApiClient api, MediaItem item,
-        {void Function(MediaItem?)? onChanged}) =>
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (_) => _Detail(
-        api: api,
-        item: item,
-        mine: item.isPrivate || item.ownerId == api.userId,
-        onChanged: onChanged ?? (_) {},
-      ),
-    );
-
-class _Detail extends StatefulWidget {
-  final ApiClient api;
-  final MediaItem item;
-  final bool mine;
-  final void Function(MediaItem?) onChanged;
-  const _Detail({required this.api, required this.item, required this.mine, required this.onChanged});
-
-  @override
-  State<_Detail> createState() => _DetailState();
-}
-
-class _DetailState extends State<_Detail> {
-  late MediaItem _item = widget.item;
-  bool _busy = false;
-  late final Future<Uint8List> _bytes = widget.api.getMediaBytes(_item.id, thumb: true);
-
-  Future<void> _toggle() async {
-    setState(() => _busy = true);
-    try {
-      final u = await widget.api.setMediaVisibility(_item.id, _item.isPrivate ? 'shared' : 'private');
-      widget.onChanged(u);
-      if (mounted) setState(() => _item = u);
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(friendlyError(e))));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _delete() async {
-    final ok = await confirmDialog(
-      context,
-      title: 'Delete from home server?',
-      message: 'This removes it from the shared library for everyone. Copies on phones are not touched.',
-      actionLabel: 'Delete',
-    );
-    if (!ok || !mounted) return;
-    try {
-      await widget.api.deleteMedia(_item.id);
-      widget.onChanged(null);
-      if (mounted) Navigator.pop(context);
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(friendlyError(e))));
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 360),
-            child: Center(
-              child: FutureBuilder<Uint8List>(
-                future: _bytes,
-                builder: (_, s) => s.hasData
-                    ? Image.memory(s.data!, fit: BoxFit.contain)
-                    : Icon(_item.isVideo ? Icons.videocam_outlined : Icons.image_outlined, size: 64),
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Text(_item.filename, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
-          Text(
-            [
-              formatDate(_item.takenAt.toLocal()),
-              formatBytes(_item.sizeBytes),
-              if (_item.ownerName != null) 'by ${_item.ownerName}',
-              _item.isPrivate ? 'Private — only you' : 'Shared with household',
-            ].join(' · '),
-            style: context.caption,
-          ),
-          if (widget.mine) ...[
-            const SizedBox(height: 12),
-            Wrap(spacing: 8, children: [
-              OutlinedButton.icon(
-                key: const ValueKey('toggle-private'),
-                onPressed: _busy ? null : _toggle,
-                icon: Icon(_item.isPrivate ? Icons.lock_open : Icons.lock_outline, size: 18),
-                label: Text(_item.isPrivate ? 'Make shared' : 'Make private'),
-              ),
-              TextButton.icon(
-                style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
-                onPressed: _busy ? null : _delete,
-                icon: const Icon(Icons.delete_outline, size: 18),
-                label: const Text('Delete'),
-              ),
-            ]),
-          ],
-        ]),
       ),
     );
   }

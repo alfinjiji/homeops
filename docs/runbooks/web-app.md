@@ -4,8 +4,8 @@
 
 The server serves the app at `/app/`. It is the same app as on Android and
 desktop, minus what a browser cannot do: folder backup, the built-in tunnel
-and QR pairing, barcode scanning, scheduled device notifications and in-app
-updates.
+and QR pairing, barcode scanning, video playback (save the video instead),
+scheduled device notifications and in-app updates.
 
 Install or update it on the server (after `git pull`):
 

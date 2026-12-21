@@ -949,8 +949,15 @@ class ApiClient {
 
   // ---- media library ----
 
-  Future<MediaPage> getMediaPage({String? cursor, String? folder, int limit = 60}) async {
+  Future<MediaPage> getMediaPage(
+      {String? cursor,
+      String? folder,
+      String? kind,
+      bool mine = false,
+      int limit = 60}) async {
     final q = <String>['limit=$limit'];
+    if (kind != null) q.add('kind=$kind');
+    if (mine) q.add('owner=me');
     if (cursor != null) q.add('cursor=${Uri.encodeQueryComponent(cursor)}');
     if (folder != null) q.add('folder=${Uri.encodeQueryComponent(folder)}');
     return MediaPage.fromJson(await _request('GET', '/media?${q.join('&')}'));
@@ -965,6 +972,28 @@ class ApiClient {
     final res = await _raw('GET', '/media/$id/${thumb ? 'thumb' : 'file'}', timeout: _uploadTimeout);
     if (res.statusCode != 200) throw _rawError(res);
     return res.bodyBytes;
+  }
+
+  /// The original file piece by piece, for files too big to hold in memory.
+  Stream<Uint8List> streamMediaFile(String id) async* {
+    Future<http.StreamedResponse> send() async {
+      final access = await tokens.readAccess();
+      final req = http.Request('GET', _uri('/media/$id/file', true))
+        ..headers.addAll({
+          ...extraHeaders,
+          if (access != null) 'authorization': 'Bearer $access',
+        });
+      return _http.send(req).timeout(_uploadTimeout);
+    }
+
+    var res = await send();
+    if (res.statusCode == 401 && await _refreshTokens()) res = await send();
+    if (res.statusCode != 200) {
+      throw _rawError(await http.Response.fromStream(res));
+    }
+    await for (final chunk in res.stream) {
+      yield chunk is Uint8List ? chunk : Uint8List.fromList(chunk);
+    }
   }
 
   Future<MediaItem> setMediaVisibility(String id, String visibility) async =>

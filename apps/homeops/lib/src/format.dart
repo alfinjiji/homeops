@@ -119,3 +119,18 @@ String formatBytes(int bytes) {
   }
   return i == 0 ? '$bytes B' : '${v.toStringAsFixed(v >= 100 ? 0 : 1)} ${units[i]}';
 }
+
+/// Heading for a day of photos: 'Today', 'Yesterday', 'Monday', '12 Nov',
+/// '3 Feb 2025'.
+String dayLabel(DateTime day, DateTime now) {
+  final diff = DateTime.utc(now.year, now.month, now.day)
+      .difference(DateTime.utc(day.year, day.month, day.day))
+      .inDays;
+  if (diff == 0) return 'Today';
+  if (diff == 1) return 'Yesterday';
+  if (diff > 1 && diff < 7) return DateFormat('EEEE').format(day);
+  if (day.year == now.year) return DateFormat('d MMMM').format(day);
+  return DateFormat('d MMMM yyyy').format(day);
+}
+
+String formatTime(DateTime d) => DateFormat('h:mm a').format(d);
