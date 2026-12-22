@@ -154,12 +154,18 @@ class TerminalHandler {
   final TerminalBackend backend;
   final TerminalLimits limits;
   final _tickets = <String, _Ticket>{};
-  final _ticketLimiter = RateLimiter(maxAttempts: 10);
-  final _loginLimiter = RateLimiter(maxAttempts: 5);
-  final _socketLimiter = RateLimiter(maxAttempts: 30);
+  // Every tab or split pane takes a ticket, a socket and a login, so these are
+  // generous; a wrong password still stops after a handful of tries per pane.
+  final _ticketLimiter = RateLimiter(maxAttempts: 30);
+  final _loginLimiter = RateLimiter(maxAttempts: 15);
+  final _socketLimiter = RateLimiter(maxAttempts: 60);
   var _open = 0;
+  final _openByUser = <String, int>{};
 
-  static const maxOpen = 4;
+  /// One person may hold at most this many sessions, so they cannot use up
+  /// the whole server's allowance.
+  static const maxPerUser = 6;
+  int get maxOpen => config.terminalMaxSessions;
   static const _maxFrame = 64 * 1024;
 
   TerminalHandler(this.db, this.config, this.auth,
@@ -199,8 +205,9 @@ class TerminalHandler {
     if (ticket == null || ticket.expires.isBefore(now)) {
       throw ApiException.unauthorized('invalid or expired ticket');
     }
-    if (_open >= maxOpen) {
-      throw const ApiException(503, 'terminal_busy', 'Too many terminals are open.');
+    if (_open >= maxOpen || (_openByUser[ticket.userId] ?? 0) >= maxPerUser) {
+      throw const ApiException(503, 'terminal_busy',
+          'Too many terminals are open. Close a tab or pane and try again.');
     }
     final handler = webSocketHandler((WebSocketChannel channel, String? _) {
       unawaited(_Session(this, channel, ticket).run());
@@ -250,6 +257,7 @@ class _Session {
 
   Future<void> run() async {
     h._open++;
+    h._openByUser[ticket.userId] = (h._openByUser[ticket.userId] ?? 0) + 1;
     _timers.add(Timer(h.limits.loginWait, () {
       if (_shell == null) _finish('login_timeout', 'No login was sent.');
     }));
@@ -303,7 +311,8 @@ class _Session {
     }
     final now = h._now();
     if (!h._loginLimiter.allow(ticket.userId, now)) {
-      return _finish('rate_limited', 'Too many attempts. Wait a few minutes and try again.');
+      return _finish('rate_limited', 'Too many attempts. Wait a few minutes and try again.',
+          'rate_limited');
     }
     final host = h.config.terminalSshHost!;
     final port = h.config.terminalSshPort;
@@ -344,6 +353,10 @@ class _Session {
           'The server’s SSH key has changed, so the connection was refused. '
               'If you expected that, clear it in the database table terminal_host_keys.',
         LoginFailure.unreachable => 'Could not reach the server’s SSH service.',
+      }, switch (e.kind) {
+        LoginFailure.auth => 'auth',
+        LoginFailure.hostKey => 'host_key',
+        LoginFailure.unreachable => 'unreachable',
       });
     } catch (e) {
       // The type only: the text of an error could hold what was typed.
@@ -369,15 +382,21 @@ class _Session {
     }));
   }
 
-  void _finish(String reason, [String? message]) {
+  void _finish(String reason, [String? message, String? code]) {
     if (_closed) return;
     _closed = true;
     h._open--;
+    final mine = (h._openByUser[ticket.userId] ?? 1) - 1;
+    if (mine <= 0) {
+      h._openByUser.remove(ticket.userId);
+    } else {
+      h._openByUser[ticket.userId] = mine;
+    }
     for (final t in _timers) {
       t.cancel();
     }
     if (message != null) {
-      ch.sink.add(jsonEncode({'type': 'error', 'reason': reason, 'message': message}));
+      ch.sink.add(jsonEncode({'type': 'error', 'reason': reason, 'message': message, if (code != null) 'code': code}));
     } else {
       ch.sink.add(jsonEncode({'type': 'exit', 'reason': reason}));
     }

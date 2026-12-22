@@ -47,6 +47,10 @@ class Config {
   final String? terminalSshHost;
   final int terminalSshPort;
 
+  /// Most terminal sessions open at once, all users together. Each tab or
+  /// split pane is one session.
+  final int terminalMaxSessions;
+
   const Config({
     required this.databaseUrl,
     required this.jwtSecret,
@@ -83,6 +87,7 @@ class Config {
     this.hostRequestsDir = '/host/homeops-requests',
     this.terminalSshHost,
     this.terminalSshPort = 22,
+    this.terminalMaxSessions = 8,
   });
 
   factory Config.fromEnv(Map<String, String> env) {
@@ -135,6 +140,7 @@ class Config {
       hostRequestsDir: set('HOST_REQUESTS_DIR') ?? '/host/homeops-requests',
       terminalSshHost: set('TERMINAL_SSH_HOST'),
       terminalSshPort: int.tryParse(env['TERMINAL_SSH_PORT'] ?? '') ?? 22,
+      terminalMaxSessions: (int.tryParse(env['TERMINAL_MAX_SESSIONS'] ?? '') ?? 8).clamp(1, 32),
       storageDisks: (set('STORAGE_DISKS') ?? 'disk1,disk2')
           .split(',')
           .map((d) => d.trim())

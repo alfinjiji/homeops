@@ -80,9 +80,23 @@ one done does not bring it back while the problem lasts.
 
 **Server → Tasks → Terminal** opens a shell on the server from the app. The app
 asks the HomeOps API, which signs in to the server's SSH service with the
-username and password you type each time. Nothing is saved; keystrokes and the
-password are never logged. Only the open and close of a session are recorded in
-the audit trail (with the username, not the password).
+username and password you type. The server never stores the password;
+keystrokes and the password are never logged. Only the open and close of a
+session are recorded in the audit trail (with the username, not the password).
+
+The screen works like Terminator: tabs, split panes (side by side or stacked),
+copy and paste, find, text zoom, and reconnect. Each tab or pane is its own SSH
+session, so up to `TERMINAL_MAX_SESSIONS` (default 8) can be open across all
+admins and up to 6 per admin. Press the keyboard icon in the menu to see the
+shortcuts (Ctrl+Shift+T new tab, Ctrl+Shift+E / O split, Ctrl+Shift+W close).
+
+**Remembered login (on the device, not the server).** The app remembers your SSH
+username for each HomeOps server. The password is kept only if you turn on
+"Remember password on this device", and only in the app's secure storage
+(Android Keystore, iOS or macOS Keychain, the Linux keyring, Windows credential
+store). The web app never keeps a password. A saved password is never sent
+automatically on a plain `http://` address, it is deleted when the server
+refuses it, and "Forget saved login" and signing out of HomeOps both remove it.
 
 Turn it on:
 

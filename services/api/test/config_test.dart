@@ -24,4 +24,12 @@ void main() {
     expect((c.terminalSshHost, c.terminalSshPort), ('host.docker.internal', 2200));
     expect(Config.fromEnv({...required, 'TERMINAL_SSH_HOST': 'h', 'TERMINAL_SSH_PORT': 'x'}).terminalSshPort, 22);
   });
+
+  test('the terminal session cap has a default and stays within bounds', () {
+    expect(Config.fromEnv({...required}).terminalMaxSessions, 8);
+    expect(Config.fromEnv({...required, 'TERMINAL_MAX_SESSIONS': '12'}).terminalMaxSessions, 12);
+    expect(Config.fromEnv({...required, 'TERMINAL_MAX_SESSIONS': '0'}).terminalMaxSessions, 1);
+    expect(Config.fromEnv({...required, 'TERMINAL_MAX_SESSIONS': '900'}).terminalMaxSessions, 32);
+    expect(Config.fromEnv({...required, 'TERMINAL_MAX_SESSIONS': 'x'}).terminalMaxSessions, 8);
+  });
 }

@@ -138,12 +138,13 @@ void main() {
       wsBase = 'ws://127.0.0.1:${server.port}';
     }
 
-    Config configWith({String? host = 'host.test'}) => Config(
+    Config configWith({String? host = 'host.test', int maxSessions = 8}) => Config(
         databaseUrl: dbUrl!,
         jwtSecret: 'integration-test-secret-0123456789',
         migrationsDir: 'migrations',
         terminalSshHost: host,
-        terminalSshPort: 2222);
+        terminalSshPort: 2222,
+        terminalMaxSessions: maxSessions);
 
     Future<String> signIn(String email) async {
       final r = await http.post(Uri.parse('$base/auth/login'),
@@ -243,17 +244,19 @@ void main() {
     });
 
     test('a wrong password is reported, and repeated tries are limited', () async {
-      for (var i = 0; i < 5; i++) {
+      for (var i = 0; i < 15; i++) {
         final c = await connect();
         c.login(pass: 'wrong');
         await c.until(() => c.closed);
         expect(c.json.single['message'], 'Wrong username or password.');
+        expect(c.json.single['code'], 'auth');
       }
       final c = await connect();
       c.login(pass: 'wrong');
       await c.until(() => c.closed);
       expect(c.json.single['reason'], 'rate_limited');
-      expect(backend.opened.length, 5);
+      expect(c.json.single['code'], 'rate_limited');
+      expect(backend.opened.length, 15);
     });
 
     test('a changed host key is refused; the first one is remembered', () async {
@@ -269,6 +272,32 @@ void main() {
       b.login();
       await b.until(() => b.closed);
       expect(b.json.single['message'], contains('key has changed'));
+      expect(b.json.single['code'], 'host_key');
+    });
+
+    test('each person and the server as a whole have a session cap', () async {
+      // One person: six sessions (tabs and panes), the seventh is refused.
+      final open = <Client>[];
+      for (var i = 0; i < TerminalHandler.maxPerUser; i++) {
+        open.add(await connect());
+      }
+      await expectLater(connect(), throwsA(anything));
+      // Closing one frees a place.
+      await open.removeLast().ch.sink.close();
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      open.add(await connect());
+      for (final c in open) {
+        await c.ch.sink.close();
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+
+      // The server-wide cap is configurable.
+      await serve(configWith(maxSessions: 2));
+      admin = await signIn('admin@home.test');
+      final a = await connect(), b = await connect();
+      await expectLater(connect(), throwsA(anything));
+      await a.ch.sink.close();
+      await b.ch.sink.close();
     });
 
     test('unreachable server and bad first messages', () async {
@@ -277,6 +306,7 @@ void main() {
       a.login();
       await a.until(() => a.closed);
       expect(a.json.single['message'], contains('Could not reach'));
+      expect(a.json.single['code'], 'unreachable');
 
       final b = await connect();
       b.ch.sink.add(Uint8List.fromList([1, 2, 3]));
