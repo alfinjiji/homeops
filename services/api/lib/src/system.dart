@@ -22,6 +22,22 @@ const cleanupActions = {'docker_leftovers', 'packages', 'logs', 'old_snaps', 'sc
 /// A request with no answer after this long means the runner is not there.
 const jobTimeout = Duration(minutes: 15);
 
+const _maxReport = 2 * 1024 * 1024;
+
+/// A report file the host scripts wrote, or null when it is missing or unreadable.
+Map<String, Object?>? readReport(String dir, String name) {
+  try {
+    final file = File('$dir/$name');
+    if (file.lengthSync() > _maxReport) return null;
+    final j = jsonDecode(file.readAsStringSync());
+    return j is Map ? j.cast<String, Object?>() : null;
+  } on FileSystemException {
+    return null;
+  } on FormatException {
+    return null;
+  }
+}
+
 /// The latest process list the health agent sent. Kept in memory only: it is
 /// out of date within seconds and is not worth storing.
 class ProcessStore {
@@ -63,21 +79,7 @@ class SystemHandler {
   final ProcessStore processes;
   SystemHandler(this.db, this.config, this.auth, this.processes);
 
-  static const _maxReport = 2 * 1024 * 1024;
-
-  /// A report file, or null when it is missing or unreadable.
-  Map<String, Object?>? _report(String name) {
-    try {
-      final file = File('${config.hostStateDir}/$name');
-      if (file.lengthSync() > _maxReport) return null;
-      final j = jsonDecode(file.readAsStringSync());
-      return j is Map ? j.cast<String, Object?>() : null;
-    } on FileSystemException {
-      return null;
-    } on FormatException {
-      return null;
-    }
-  }
+  Map<String, Object?>? _report(String name) => readReport(config.hostStateDir, name);
 
   static List<Object?> _list(Object? v) => v is List ? v : const [];
 
