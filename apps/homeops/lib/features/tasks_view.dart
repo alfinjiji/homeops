@@ -7,6 +7,7 @@ import '../src/models_system.dart';
 import '../src/theme.dart';
 import '../src/widgets.dart';
 import 'server_common.dart';
+import 'terminal_screen.dart';
 
 enum _Section { processes, services, scheduled }
 
@@ -55,6 +56,12 @@ class _TasksViewState extends State<TasksView> {
                 : 'Live',
         actions: [
           if (stale) StatusPill(label: 'Stale', color: context.colors.warning),
+          OutlinedButton.icon(
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                fullscreenDialog: true, builder: (_) => TerminalScreen(api: widget.api))),
+            icon: const Icon(Icons.terminal, size: 18),
+            label: const Text('Terminal'),
+          ),
           IconButton.outlined(
             onPressed: live.refresh,
             tooltip: 'Refresh',
