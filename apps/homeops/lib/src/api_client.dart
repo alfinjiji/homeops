@@ -10,6 +10,7 @@ import 'cache_store.dart';
 import 'models.dart';
 import 'models_media.dart';
 import 'models_system.dart';
+import 'terminal_login_store.dart';
 import 'terminal_socket_io.dart' if (dart.library.js_interop) 'terminal_socket_web.dart';
 import 'web_store_stub.dart' if (dart.library.js_interop) 'web_store.dart';
 
@@ -146,8 +147,14 @@ class ApiClient {
     TokenStore? tokenStore,
     this.cache,
     http.Client? httpClient,
+    TerminalLoginStore? terminalLogins,
   }) : tokens = tokenStore ?? (kIsWeb ? WebTokenStore() : SecureTokenStore()),
+       terminalLogins = terminalLogins ?? TerminalLoginStore(),
        _http = httpClient ?? http.Client();
+
+  /// What the terminal remembers on this device (SSH username, optional
+  /// password). Wiped on sign-out.
+  final TerminalLoginStore terminalLogins;
 
   bool get hasSession {
     // Synchronous hint is impossible with async storage; callers use
@@ -237,6 +244,7 @@ class ApiClient {
       // best-effort; local tokens are cleared regardless
     }
     await tokens.clear();
+    await terminalLogins.forgetAll();
     await cache?.clearUserData();
     householdId = null;
     userEmail = null;

@@ -58,6 +58,7 @@ services:
       # Terminal over SSH; empty = off (see docs/runbooks/server-monitoring.md).
       TERMINAL_SSH_HOST: ${TERMINAL_SSH_HOST:-}
       TERMINAL_SSH_PORT: ${TERMINAL_SSH_PORT:-22}
+      TERMINAL_MAX_SESSIONS: ${TERMINAL_MAX_SESSIONS:-8}
     volumes:
       - receipts:/data/receipts
       - ${MEDIA_HOST_DIR:-media}:/data/media
