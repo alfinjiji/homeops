@@ -432,6 +432,9 @@ class BillDue {
   final String currency;
   final DateTime? nextDue;
   final int? nextCents;
+
+  /// Part of the next due that an earlier overpayment already covers.
+  final int nextCarriedCents;
   final int overdueCount;
   final DateTime? overdueSince;
   final int overdueCents;
@@ -442,6 +445,7 @@ class BillDue {
     this.currency = 'INR',
     this.nextDue,
     this.nextCents,
+    this.nextCarriedCents = 0,
     this.overdueCount = 0,
     this.overdueSince,
     this.overdueCents = 0,
@@ -463,6 +467,7 @@ class BillDue {
         currency: (j['currency'] ?? 'INR').toString(),
         nextDue: parseDateOnly(j['next_due']),
         nextCents: _i(j['next_cents']),
+        nextCarriedCents: _i(j['next_carried_cents']) ?? 0,
         overdueCount: _i(j['overdue_count']) ?? 0,
         overdueSince: parseDateOnly(j['overdue_since']),
         overdueCents: _i(j['overdue_cents']) ?? 0,

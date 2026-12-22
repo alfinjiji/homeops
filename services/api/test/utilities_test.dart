@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:homeops_api/src/agent_metrics.dart';
+import 'package:homeops_shared/homeops_shared.dart';
 import 'package:homeops_api/src/app.dart';
 import 'package:homeops_api/src/auth_service.dart';
 import 'package:homeops_api/src/config.dart';
@@ -305,6 +306,83 @@ homeops /mnt/homeops/pool fuse.mergerfs rw 0 0
       ].where(const {'Waste', 'Water', 'Gas', 'Today'}.contains).toList();
       expect(names.take(2).toSet(), {'Water', 'Gas'});
       expect(names.indexOf('Today') < names.indexOf('Waste'), isTrue);
+    });
+
+    test('an overpayment rolls onto the next dues, and undoing takes it back', () async {
+      final today = DateTime.now().toUtc();
+      final d0 = DateTime.utc(today.year, today.month, today.day);
+      final a = d0.add(const Duration(days: 5));
+      final rec = Recurrence(1, a.day);
+      final b = rec.advance(a), c = rec.advance(b);
+
+      Future<(String, Map<String, String>)> setup(String name) async {
+        final r = await call('POST', '/bills', body: {
+          'name': name, 'anchor_day': a.day, 'interval_months': 1,
+          'expected_amount_cents': 10000,
+        });
+        final id = r.$2['id'] as String;
+        await db.query('DELETE FROM bill_occurrences WHERE bill_id=@b', {'b': id});
+        final ids = <String, String>{};
+        for (final (k, d) in [('a', a), ('b', b), ('c', c)]) {
+          final row = await db.queryOne('''
+            INSERT INTO bill_occurrences(bill_id, due_date, expected_amount_cents, status)
+            VALUES (@b, @d, 10000, 'upcoming') RETURNING id
+          ''', {'b': id, 'd': d});
+          ids[k] = row!['id'].toString();
+        }
+        return (id, ids);
+      }
+
+      Future<Map<String, Object?>> occ(String id) async =>
+          (await db.queryOne('SELECT * FROM bill_occurrences WHERE id=@i::uuid', {'i': id}))!;
+
+      final (id, o) = await setup('Carry');
+      final paid = await call('POST', '/bills/$id/occurrences/${o['a']}/pay',
+          body: {'paid_amount_cents': 25000, 'paid_at': day(d0), 'carry_forward': true});
+      expect(paid.$1, 200, reason: paid.$2.toString());
+      expect(paid.$2['paid_amount_cents'], 10000, reason: 'only what was due stays on it');
+      expect(paid.$2['carried_forward'], [
+        {'due_date': day(b), 'cents': 10000, 'status': 'paid'},
+        {'due_date': day(c), 'cents': 5000, 'status': 'partial'},
+      ]);
+      expect((await occ(o['b']!))['status'], 'paid');
+      final cRow = await occ(o['c']!);
+      expect((cRow['status'], cRow['paid_amount_cents']), ('partial', 5000));
+
+      // The dashboard warns on the next due that part of it is already paid.
+      final dash = await call('GET', '/dashboard');
+      final row = (dash.$2['bills_due'] as List).cast<Map>().firstWhere((r) => r['bill_name'] == 'Carry');
+      expect(row['next_due'], day(c));
+      expect(row['next_cents'], 5000);
+      expect(row['next_carried_cents'], 5000);
+      // "Last paid" is the real payment, not the credit it left on later dues.
+      final overview = (dash.$2['bills_overview'] as List).cast<Map>().firstWhere((r) => r['name'] == 'Carry');
+      expect(overview['last_paid_cents'], 10000);
+
+      // Undo: the dues it covered are due again.
+      expect((await call('DELETE', '/bills/$id/occurrences/${o['a']}/payment')).$1, 200);
+      for (final k in ['a', 'b', 'c']) {
+        final r = await occ(o[k]!);
+        expect((r['status'], r['paid_amount_cents'], r['paid_at']), ('upcoming', null, null), reason: k);
+      }
+      expect(await db.query('SELECT 1 FROM occurrence_carries'), isEmpty);
+
+      // Without the box ticked nothing moves: the overpayment stays on the due.
+      final (id2, o2) = await setup('No carry');
+      final plain = await call('POST', '/bills/$id2/occurrences/${o2['a']}/pay',
+          body: {'paid_amount_cents': 25000, 'paid_at': day(d0)});
+      expect(plain.$2['paid_amount_cents'], 25000);
+      expect(plain.$2['carried_forward'], isEmpty);
+      expect((await occ(o2['b']!))['status'], 'upcoming');
+
+      // A bill with no amount cannot say what a later due owes: nothing moves.
+      final free = await call('POST', '/bills', body: {'name': 'No amount', 'anchor_day': a.day, 'interval_months': 1});
+      final fid = free.$2['id'] as String;
+      final first = await db.queryOne(
+          'SELECT id FROM bill_occurrences WHERE bill_id=@b ORDER BY due_date LIMIT 1', {'b': fid});
+      final open = await call('POST', '/bills/$fid/occurrences/${first!['id']}/pay',
+          body: {'paid_amount_cents': 5000, 'paid_at': day(d0), 'carry_forward': true});
+      expect(open.$2['carried_forward'], isEmpty);
     });
 
     test('a bill added late reminds once, in readable money', () async {

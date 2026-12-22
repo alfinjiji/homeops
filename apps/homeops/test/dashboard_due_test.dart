@@ -152,6 +152,28 @@ void main() {
     expect(find.text('Needs attention'), findsNothing);
   });
 
+  testWidgets('a next due that was partly paid in advance says so', (tester) async {
+    await _show(
+      tester,
+      Dashboard(
+        counts: const {},
+        upcomingBills: const [],
+        recentPayments: const [],
+        billsDue: [
+          BillDue(
+            billId: 'w',
+            name: 'Waste management',
+            nextDue: _day(10),
+            nextCents: 5000,
+            nextCarriedCents: 5000,
+          ),
+        ],
+      ),
+    );
+    expect(find.text('₹50.00'), findsOneWidget);
+    expect(find.textContaining('₹50.00 of this was already paid in advance'), findsOneWidget);
+  });
+
   testWidgets('with nothing overdue the dashboard still says all clear', (
     tester,
   ) async {

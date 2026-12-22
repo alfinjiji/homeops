@@ -73,6 +73,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         isEmpty: (d) =>
             d.counts.values.every((c) => c == 0) &&
             d.upcomingBills.isEmpty &&
+            d.billsDue.isEmpty &&
             d.recentPayments.isEmpty &&
             d.billsOverview.isEmpty,
         empty: EmptyState(
@@ -307,6 +308,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
       Text(next != null
           ? 'Due ${formatDate(next)} · ${dueLabel(next, today)}'
           : 'Overdue since ${formatDate(b.overdueSince)} · ${dueLabel(b.overdueSince!, today)}'),
+      if (b.nextCarriedCents > 0)
+        Text(
+          '${money(b.nextCarriedCents)} of this was already paid in advance',
+          style: TextStyle(color: colors.warning),
+        ),
       if (b.hasOverdue && next != null)
         Text(
           [

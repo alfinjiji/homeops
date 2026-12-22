@@ -249,14 +249,16 @@ class HouseholdHandler {
              n.id AS occurrence_id, n.due_date AS next_due,
              GREATEST(COALESCE(n.expected_amount_cents, 0) - COALESCE(n.paid_amount_cents, 0), 0) AS next_cents,
              n.expected_amount_cents IS NOT NULL AS next_known,
+             COALESCE(n.carried, 0) AS next_carried,
              COALESCE(od.cnt, 0) AS overdue_count, od.since AS overdue_since,
              COALESCE(od.cents, 0) AS overdue_cents
       FROM bills b
       LEFT JOIN LATERAL (
-        SELECT id, due_date, expected_amount_cents, paid_amount_cents
-        FROM bill_occurrences
-        WHERE bill_id=b.id AND status<>'paid' AND due_date >= @today
-        ORDER BY due_date LIMIT 1) n ON true
+        SELECT o.id, o.due_date, o.expected_amount_cents, o.paid_amount_cents,
+               (SELECT sum(cents) FROM occurrence_carries WHERE target_id=o.id) AS carried
+        FROM bill_occurrences o
+        WHERE o.bill_id=b.id AND o.status<>'paid' AND o.due_date >= @today
+        ORDER BY o.due_date LIMIT 1) n ON true
       LEFT JOIN LATERAL (
         SELECT count(*) AS cnt, min(due_date) AS since,
                sum(GREATEST(COALESCE(expected_amount_cents, 0) - COALESCE(paid_amount_cents, 0), 0)) AS cents
@@ -282,8 +284,12 @@ class HouseholdHandler {
       FROM bills b
       LEFT JOIN categories c ON c.id = b.category_id
       LEFT JOIN LATERAL (
-        SELECT paid_at, paid_amount_cents, units FROM bill_occurrences
-        WHERE bill_id=b.id AND paid_at IS NOT NULL ORDER BY paid_at DESC, due_date DESC LIMIT 1) p ON true
+        SELECT paid_at, paid_amount_cents, units FROM bill_occurrences o
+        WHERE bill_id=b.id AND paid_at IS NOT NULL
+          -- not a due that was only covered by an earlier overpayment
+          AND NOT EXISTS (SELECT 1 FROM occurrence_carries c
+                          WHERE c.target_id=o.id AND c.cents >= o.paid_amount_cents)
+        ORDER BY paid_at DESC, due_date DESC LIMIT 1) p ON true
       LEFT JOIN LATERAL (
         SELECT due_date, expected_amount_cents FROM bill_occurrences
         WHERE bill_id=b.id AND status<>'paid' ORDER BY due_date LIMIT 1) n ON true
@@ -336,6 +342,8 @@ class HouseholdHandler {
             'next_cents': r['occurrence_id'] == null || r['next_known'] != true
                 ? null
                 : asInt(r['next_cents']),
+            // Already paid on this due from an earlier overpayment.
+            'next_carried_cents': asInt(r['next_carried']) ?? 0,
             'overdue_count': asInt(r['overdue_count']) ?? 0,
             'overdue_since':
                 asDate(r['overdue_since']) == null ? null : isoDate(asDate(r['overdue_since'])),
