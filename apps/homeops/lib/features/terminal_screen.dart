@@ -475,7 +475,10 @@ class TerminalScreenState extends State<TerminalScreen> {
                       key: pane.viewKey,
                       workspace: ws,
                       pane: pane,
-                      showFocus: t.panes.length > 1,
+                      // Beside others the title says which is which; alone it
+                      // would repeat the tab, so a phone leaves it out.
+                      showTitleBar: t.panes.length > 1 || context.isWide,
+                      canClose: t.panes.length > 1,
                       onKey: _onKey,
                       onMenu: _paneMenu,
                       onClose: () => ws.closePane(pane),

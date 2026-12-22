@@ -16,7 +16,10 @@ enum PaneState { connecting, live, ended, failed }
 class PaneSession extends ChangeNotifier {
   PaneSession(this.api, this.number) {
     terminal.onOutput = _typed;
-    terminal.onResize = (w, h, pw, ph) => _sendResize();
+    terminal.onResize = (w, h, pw, ph) {
+      _sendResize();
+      _sizeChanged(w, h);
+    };
     terminal.onTitleChange = (t) {
       title = t.trim();
       notifyListeners();
@@ -31,6 +34,10 @@ class PaneSession extends ChangeNotifier {
   final controller = TerminalController();
   final focus = FocusNode();
   final scroll = ScrollController();
+
+  /// Columns × rows, for the title bar. Updated after the frame: the terminal
+  /// reports a resize while the view is being laid out.
+  late final size = ValueNotifier<(int, int)>((terminal.viewWidth, terminal.viewHeight));
 
   /// Keeps this pane's view (and its scroll and focus) when a split moves it
   /// to a different place in the widget tree.
@@ -68,6 +75,18 @@ class PaneSession extends ChangeNotifier {
       notifyListeners();
     }
     if (live) _channel?.sink.add(utf8.encode(out));
+  }
+
+  void _sizeChanged(int w, int h) {
+    void set() {
+      if (!_disposed) size.value = (w, h);
+    }
+
+    try {
+      WidgetsBinding.instance.addPostFrameCallback((_) => set());
+    } catch (_) {
+      set(); // no binding (a plain unit test)
+    }
   }
 
   void _sendResize() {
@@ -147,7 +166,8 @@ class PaneSession extends ChangeNotifier {
       if (j is! Map) return;
       switch (j['type']) {
         case 'ready':
-          terminal.buffer.clear();
+          // The screen is not cleared: that left the cursor where the greeting
+          // had put it, so the prompt came up low on an empty screen.
           state = PaneState.live;
           message = null;
           code = null;
@@ -264,6 +284,7 @@ class PaneSession extends ChangeNotifier {
     _disposed = true;
     close();
     controller.dispose();
+    size.dispose();
     focus.dispose();
     scroll.dispose();
     super.dispose();

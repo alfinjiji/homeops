@@ -108,6 +108,10 @@ copy and paste, find, text zoom, and reconnect. Each tab or pane is its own SSH
 session, so up to `TERMINAL_MAX_SESSIONS` (default 8) can be open across all
 admins and up to 6 per admin. Press the keyboard icon in the menu to see the
 shortcuts (Ctrl+Shift+T new tab, Ctrl+Shift+E / O split, Ctrl+Shift+W close).
+Every pane has a title bar like Terminator's: a menu button, the title the
+shell sets (`user@host: ~/dir`), the size in characters, and close. The focused
+pane's bar is in the accent colour. A phone with a single pane leaves the bar
+out to keep the room.
 
 **Remembered login (on the device, not the server).** The app remembers your SSH
 username for each HomeOps server. The password is kept only if you turn on
