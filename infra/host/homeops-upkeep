@@ -479,9 +479,15 @@ class Failed(Exception):
     pass
 
 
+# The cleanup service cannot write to /root (ProtectHome), and the docker
+# command line wants a config folder there even to prune. Its private /tmp works.
+DOCKER_CONFIG = "/tmp/homeops-docker"
+
+
 def step(*cmd):
     """Runs one command of a cleanup; anything but success stops the action."""
-    env = dict(os.environ, DEBIAN_FRONTEND="noninteractive", LC_ALL="C")
+    env = dict(os.environ, DEBIAN_FRONTEND="noninteractive", LC_ALL="C",
+               DOCKER_CONFIG=DOCKER_CONFIG)
     r = run(*cmd, timeout=CLEAN_TIMEOUT, env=env)
     if r is None:
         raise Failed(f"{cmd[0]} is missing or timed out")

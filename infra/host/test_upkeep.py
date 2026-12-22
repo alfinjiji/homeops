@@ -212,6 +212,27 @@ class ScanTest(Tree):
             self.assertEqual([a["key"] for a in upkeep.advice()], ["unallocated", "swap"])
 
 
+class StepTest(unittest.TestCase):
+    def test_docker_gets_a_config_folder_it_can_write(self):
+        seen = {}
+
+        def run(*cmd, timeout=30, env=None):
+            seen.update(env or {})
+            return Done()
+
+        with mock.patch.object(upkeep, "run", run):
+            upkeep.step("docker", "builder", "prune", "-af")
+        # Not under /root: the service cannot write there.
+        self.assertEqual(seen["DOCKER_CONFIG"], "/tmp/homeops-docker")
+
+    def test_a_failed_command_says_why(self):
+        failing = Done(returncode=1)
+        failing.stderr = "boom"
+        with mock.patch.object(upkeep, "run", lambda *c, timeout=30, env=None: failing):
+            with self.assertRaisesRegex(upkeep.Failed, "docker failed: boom"):
+                upkeep.step("docker", "image", "prune", "-f")
+
+
 class RunnerTest(Tree):
     ID = "0b1f6a3e-0000-4000-8000-000000000001"
 

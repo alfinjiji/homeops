@@ -53,6 +53,10 @@ removes every request it reads. The request folder is
 list or read it); answers appear in `results/`. A drive scan starts after each
 cleanup, so the numbers update within a minute or two.
 
+If **Docker leftovers** fails with `mkdir /root/.docker: read-only file system`,
+the installed script is older than 0.7.1: run `sudo ./infra/host/install.sh`
+again and press **Retry**.
+
 If a cleanup says "The server did not answer", run
 `sudo ./infra/host/install.sh` again and check
 `systemctl status homeops-clean.path homeops-clean.service` and
