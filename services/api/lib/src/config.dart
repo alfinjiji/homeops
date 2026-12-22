@@ -37,6 +37,16 @@ class Config {
   final String storageRoot;
   final List<String> storageDisks; // sha256 of the server certificate
 
+  /// Where the host scripts' reports are mounted (read-only), and the folder
+  /// cleanup requests are written to.
+  final String hostStateDir;
+  final String hostRequestsDir;
+
+  /// Where the terminal opens its SSH session. Empty turns the terminal off.
+  /// Only the environment sets this, never a request.
+  final String? terminalSshHost;
+  final int terminalSshPort;
+
   const Config({
     required this.databaseUrl,
     required this.jwtSecret,
@@ -69,6 +79,10 @@ class Config {
     this.serverCertFingerprint = '',
     this.storageRoot = '',
     this.storageDisks = const ['disk1', 'disk2'],
+    this.hostStateDir = '/host/homeops',
+    this.hostRequestsDir = '/host/homeops-requests',
+    this.terminalSshHost,
+    this.terminalSshPort = 22,
   });
 
   factory Config.fromEnv(Map<String, String> env) {
@@ -117,6 +131,10 @@ class Config {
       serverLanUrl: set('SERVER_LAN_URL') ?? '',
       serverCertFingerprint: set('SERVER_CERT_FINGERPRINT') ?? '',
       storageRoot: set('STORAGE_ROOT') ?? '',
+      hostStateDir: set('HOST_STATE_DIR') ?? '/host/homeops',
+      hostRequestsDir: set('HOST_REQUESTS_DIR') ?? '/host/homeops-requests',
+      terminalSshHost: set('TERMINAL_SSH_HOST'),
+      terminalSshPort: int.tryParse(env['TERMINAL_SSH_PORT'] ?? '') ?? 22,
       storageDisks: (set('STORAGE_DISKS') ?? 'disk1,disk2')
           .split(',')
           .map((d) => d.trim())

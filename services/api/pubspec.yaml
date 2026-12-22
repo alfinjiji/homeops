@@ -4,7 +4,7 @@ version: 0.1.0
 publish_to: none
 
 environment:
-  sdk: ">=3.0.0 <4.0.0"
+  sdk: ">=3.5.0 <4.0.0"
 
 dependencies:
   shelf: ^1.4.0
@@ -16,6 +16,9 @@ dependencies:
     path: ../../packages/homeops_shared
   mailer: ^7.3.1
   image: ^4.5.0
+  dartssh2: ^4.5.0
+  shelf_web_socket: ^3.0.0
+  web_socket_channel: ^3.0.3
 
 dev_dependencies:
   test: ^1.24.0

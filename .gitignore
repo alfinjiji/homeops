@@ -19,3 +19,6 @@ dist/
 apps/homeops/.dart_tool/
 # OS
 .DS_Store
+
+# Python bytecode
+__pycache__/

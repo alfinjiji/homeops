@@ -7,7 +7,8 @@ import 'package:http/http.dart' as http;
 import '../lib/src/agent_metrics.dart';
 
 /// homeops-agent: samples the host (CPU, memory, load, temperature, battery,
-/// drives, network, uptime) every few seconds and pushes it to the API. It
+/// drives, network, uptime, busiest processes) every few seconds and pushes it
+/// to the API. It
 /// runs on the host or in a container with /proc, /sys and / mounted
 /// read-only.
 ///
@@ -71,6 +72,8 @@ Future<void> main() async {
   final client = http.Client();
   CpuTimes? prevCpu = parseCpuStat(_read('$proc/stat') ?? '');
   ({int rx, int tx, DateTime at})? prevNet;
+  var prevProcs = <int, ProcStat>{};
+  var prevProcTotal = prevCpu?.total;
 
   /// The host's network counters. `$proc/net` points at the reader's own
   /// network namespace, which in a container is only the container's traffic;
@@ -100,6 +103,32 @@ Future<void> main() async {
       });
     }
     return out;
+  }
+
+  /// Every process on the host. One that exits while being read is skipped.
+  List<ProcStat> readProcesses() {
+    final out = <ProcStat>[];
+    try {
+      for (final d in Directory(proc).listSync(followLinks: false).whereType<Directory>()) {
+        final pid = int.tryParse(d.path.substring(d.path.lastIndexOf('/') + 1));
+        if (pid == null) continue;
+        final p = parseProcess(pid, _read('${d.path}/stat') ?? '', _read('${d.path}/status') ?? '');
+        if (p != null) out.add(p);
+      }
+    } on FileSystemException catch (e) {
+      stderr.writeln('process list failed: ${e.message}');
+    }
+    return out;
+  }
+
+  List<Map<String, Object?>> processes(CpuTimes? cpu) {
+    final current = readProcesses();
+    final ticks = cpu != null && prevProcTotal != null ? cpu.total - prevProcTotal! : 0;
+    final top = topProcesses(
+        current, prevProcs, ticks, parsePasswd(_read('$hostPrefix/etc/passwd') ?? ''));
+    prevProcs = {for (final p in current) p.pid: p};
+    prevProcTotal = cpu?.total;
+    return top;
   }
 
   Future<Map<String, Object?>> sample() async {
@@ -153,9 +182,11 @@ Future<void> main() async {
       },
       'uptime_s': parseUptime(_read('$proc/uptime') ?? ''),
       'host_status': _hostStatus(statusFile),
+      'processes': processes(cur),
     };
   }
 
+  processes(prevCpu); // first reading, so the first sample has CPU figures
   var busy = false;
   Future<void> push() async {
     if (busy) return; // a slow sample must not pile up behind itself

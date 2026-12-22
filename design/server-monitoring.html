@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<!-- HANDOFF: Server monitoring and upkeep (docs/plans/server-monitoring.md, section 6)
+Scope: Server tab bar (6 tabs, scrollable), System tab, Tasks tab, Terminal page, their dialogs and states.
+Screens: System (drive, cleanup, advice, specs) · Tasks (Processes | Services | Scheduled) · Terminal (login, shell)
+Phases: 1 = System read-only + Tasks · 2 = cleanup card, confirm, history · 3 = Terminal
+Tokens: from apps/homeops/lib/src/theme.dart (light + dark). Radius 12 card, 10 control. Gutter 32 wide / 16 narrow.
+Drive bar colours (swap, docker, system, snaps, logs, packages; "other" = muted):
+  light #257de0 #f47230 #00b894 #f2a600 #ee7fac #008a17 · dark #338ced #e76624 #00a888 #d28e05 #e24d8b #0aac23
+  2px gaps between segments; legend with sizes is required (some light colours are below 3:1).
+Components: PageList, PageHeader, SectionLabel, GroupCard, StatusPill, IconBadge, EmptyState, confirmDialog (existing);
+  new DriveBar, CleanupRow (CheckboxListTile + expandable items), AdviceCard, SegmentedButton, log bottom sheet,
+  TerminalPage (xterm TerminalView) with KeyRow on phones.
+Layout: >= 720px content splits System into two columns; below that one column.
+Behaviour: admin only = cleanup, Scan now, Tasks tab, Terminal. Members see System without checkboxes or buttons.
+Sample data is made up. No [PLACEHOLDER]s.
+Assumptions confirmed: phone and desktop equally; match the app's look.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HomeOps · Server monitoring prototype</title>
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&family=Roboto+Mono&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#F6F7F9;--surface:#fff;--subtle:#EEF0F3;--border:#E3E6EA;--strong:#CBD0D7;--ink:#14171C;--muted:#5B616B;
+--ok:#1B7337;--warn:#8A5A00;--bad:#C12626;--info:#0061C2;--link:#0066CC;--sel:#E1EEFC;--onsel:#003A75;
+--c1:#257de0;--c2:#f47230;--c3:#00b894;--c4:#f2a600;--c5:#ee7fac;--c6:#008a17;--c7:#9aa1ab}
+[data-theme=dark]{--bg:#16181C;--surface:#1E2126;--subtle:#2A2E35;--border:#31353D;--strong:#454A54;--ink:#ECEEF2;--muted:#A8AEB8;
+--ok:#6FD08C;--warn:#E9B565;--bad:#FF8A85;--info:#7DBBFF;--sel:#163554;--onsel:#CFE4FF;
+--c1:#338ced;--c2:#e76624;--c3:#00a888;--c4:#d28e05;--c5:#e24d8b;--c6:#0aac23;--c7:#6b727d}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:14px/1.45 Roboto,system-ui,sans-serif;background:var(--bg);color:var(--ink);min-height:100vh}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0}
+:focus-visible{outline:2px solid var(--info);outline-offset:2px}
+svg{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.review{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:8px 16px;background:#111318;color:#eceef2;font-size:13px}
+.review select{background:#1e2126;border:1px solid #454a54;border-radius:8px;padding:6px 8px;color:#eceef2}
+.review label{display:flex;gap:6px;align-items:center}
+.stage{height:calc(100vh - 52px);min-height:620px;display:flex;justify-content:center}
+.device{container-type:inline-size;position:relative;width:100%;height:100%;overflow:hidden;background:var(--bg)}
+.device.phone{width:390px;max-width:100%;margin:12px 0;height:calc(100% - 24px);border:1px solid var(--strong);border-radius:28px}
+.shell{display:flex;height:100%}
+.side{width:76px;background:var(--surface);border-right:1px solid var(--border);padding:16px 12px;display:flex;flex-direction:column;gap:4px}
+.side div{display:flex;gap:12px;align-items:center;justify-content:center;height:44px;border-radius:10px;color:var(--muted)}
+.side div span{display:none}
+.side div.on{background:var(--link);color:#fff}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.appbar,.bottom{display:none}
+.tabs{display:flex;overflow-x:auto;background:var(--surface);border-bottom:1px solid var(--border);flex:none;scrollbar-width:none}
+.tabs button{padding:0 18px;min-height:48px;white-space:nowrap;color:var(--muted);font-weight:500;border-bottom:2px solid transparent}
+.tabs button[aria-selected=true]{color:var(--info);border-color:var(--info)}
+.page{flex:1;overflow-y:auto;padding:16px 16px 96px}
+.wrap{max-width:960px;margin:0 auto}
+.head{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.head>div:first-child{flex:1;min-width:180px}
+h1{font-size:22px;letter-spacing:-.3px;line-height:1.25}
+h2{font-size:14px;margin:24px 0 10px}
+.muted{color:var(--muted);font-size:13px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.pad{padding:16px}
+.row{display:flex;gap:14px;align-items:center;padding:12px 16px;min-height:60px;width:100%;text-align:left}
+.card>.row+.row,.card>.row+.detail,.card>.detail+.row{border-top:1px solid var(--border)}
+.grow{flex:1;min-width:0}
+.title{font-weight:500;font-size:15px;overflow-wrap:anywhere}
+.badge{width:40px;height:40px;border-radius:10px;display:grid;place-items:center;flex:none;background:color-mix(in srgb,var(--tone,var(--muted)) 12%,transparent);color:var(--tone,var(--muted))}
+.pill{padding:3px 10px;border-radius:99px;font-size:12px;font-weight:600;white-space:nowrap;background:color-mix(in srgb,var(--tone) 12%,transparent);color:var(--tone)}
+.ok{--tone:var(--ok)}.warn{--tone:var(--warn)}.bad{--tone:var(--bad)}.info{--tone:var(--info)}
+.btn{min-height:44px;padding:0 18px;border-radius:10px;font-weight:600;border:1px solid var(--strong);display:inline-flex;gap:8px;align-items:center;justify-content:center;background:var(--surface)}
+.btn.primary{background:var(--link);border-color:var(--link);color:#fff}
+.btn:disabled{background:var(--subtle);border-color:var(--subtle);color:var(--muted);cursor:default}
+.text{min-height:44px;padding:0 10px;color:var(--info);font-weight:600;border-radius:10px}
+.iconbtn{width:44px;height:44px;border-radius:10px;display:grid;place-items:center;flex:none}
+.big{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums}
+.bar{display:flex;gap:2px;height:18px;margin:12px 0;border-radius:4px;overflow:hidden;background:var(--subtle)}
+.bar i{display:block;height:100%;min-width:3px}
+.bar i:hover{filter:brightness(1.15)}
+.legend{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px 12px}
+.legend div{display:flex;gap:8px;align-items:center;font-size:13px}
+.legend b{margin-left:auto;font-weight:600;font-variant-numeric:tabular-nums}
+.dot{width:10px;height:10px;border-radius:3px;flex:none}
+input[type=checkbox]{width:22px;height:22px;accent-color:var(--link);flex:none}
+.detail{padding:0 16px 12px 52px;font-size:13px;color:var(--muted)}
+.detail li{margin-left:16px}
+.size{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.foot{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:12px 16px;border-top:1px solid var(--border)}
+.cols{display:grid;gap:0 20px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:10px 16px;font-size:14px}
+dt{color:var(--muted)}dd{text-align:right;overflow-wrap:anywhere}
+.seg{display:inline-flex;border:1px solid var(--strong);border-radius:99px;overflow:hidden;max-width:100%}
+.seg button{padding:0 14px;min-height:40px;color:var(--muted);font-weight:500}
+.seg button+button{border-left:1px solid var(--strong)}
+.seg button[aria-pressed=true]{background:var(--link);color:#fff}
+.field{width:100%;min-height:48px;padding:0 14px;border-radius:10px;border:1px solid var(--strong);background:var(--surface)}
+.banner{display:flex;gap:12px;align-items:center;padding:12px 16px;border-radius:12px;margin-top:12px;border:1px solid color-mix(in srgb,var(--tone) 40%,transparent);background:color-mix(in srgb,var(--tone) 8%,var(--surface));flex-wrap:wrap}
+.banner svg{color:var(--tone)}
+code,.mono{font-family:'Roboto Mono',monospace;font-size:12.5px}
+pre{font-family:'Roboto Mono',monospace;font-size:12.5px;background:var(--subtle);padding:12px;border-radius:10px;overflow-x:auto;margin:10px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.empty{text-align:center;padding:56px 16px;max-width:480px;margin:0 auto}
+.empty .badge{width:64px;height:64px;margin:0 auto 14px}
+.empty pre{text-align:left}
+.skel{background:var(--subtle);border-radius:10px;animation:p 1.2s infinite alternate}
+@keyframes p{to{opacity:.45}}
+.spin{width:18px;height:18px;border:2px solid var(--strong);border-top-color:var(--link);border-radius:50%;animation:s .8s linear infinite;flex:none}
+@keyframes s{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.spin,.skel{animation:none}}
+.scrim{position:absolute;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;padding:16px;z-index:5}
+.dialog{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:20px;width:100%;max-width:460px;max-height:100%;overflow:auto}
+.dialog h3{font-size:19px;margin-bottom:10px}
+.actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:16px}
+.term{position:absolute;inset:0;z-index:4;display:flex;flex-direction:column;background:var(--bg)}
+.termbar{display:flex;align-items:center;gap:8px;padding:6px 10px;background:var(--surface);border-bottom:1px solid var(--border)}
+.screen{flex:1;overflow:auto;background:#0e1013;color:#dfe3ea;padding:12px;font-family:'Roboto Mono',monospace;font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere}
+.screen input{background:none;border:0;outline:0;color:inherit;font:inherit;width:55%}
+.keys{display:none;gap:6px;overflow-x:auto;padding:8px;background:#1e2126}
+.keys button{min-width:48px;min-height:44px;border-radius:8px;background:#2a2e35;color:#eceef2;font-family:'Roboto Mono',monospace}
+.keys button[aria-pressed=true]{background:var(--link)}
+@container (min-width:720px){.page{padding:32px 32px 96px}h1{font-size:26px}.cols{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}}
+@container (min-width:1100px){.side{width:240px}.side div{justify-content:flex-start;padding:0 12px}.side div span{display:inline}}
+@container (max-width:719px){.side{display:none}
+.appbar{display:flex;align-items:center;justify-content:space-between;padding:0 16px;height:56px;background:var(--surface);border-bottom:1px solid var(--border);font-size:18px;font-weight:700;flex:none}
+.appbar span:last-child{width:30px;height:30px;border-radius:50%;background:var(--sel);color:var(--onsel);display:grid;place-items:center;font-size:12px}
+.bottom{display:grid;grid-template-columns:repeat(5,1fr);background:var(--surface);border-top:1px solid var(--border);height:68px;flex:none}
+.bottom div{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11px;color:var(--muted)}
+.bottom div.on{color:var(--ink);font-weight:700}.bottom div.on svg{background:var(--link);color:#fff;width:52px;height:28px;padding:4px;border-radius:99px}
+.keys{display:flex}.dialog{align-self:flex-end;border-radius:20px 20px 0 0;max-width:none}.scrim{padding:0;align-items:flex-end}}
+</style>
+</head>
+<body>
+<div class="review">
+  <strong>Prototype</strong>
+  <label>Device <select id="dev"><option value="">Desktop</option><option value="phone">Phone</option></select></label>
+  <label>Theme <select id="theme"><option value="">Light</option><option value="dark">Dark</option></select></label>
+  <label>Role <select id="role"><option>admin</option><option>member</option></select></label>
+  <label>State <select id="state">
+    <option value="ok">Normal</option><option value="loading">Loading</option><option value="missing">Scripts not installed</option>
+    <option value="old">Scripts out of date</option><option value="server">Server older than app</option><option value="stale">Stale data</option>
+    <option value="agent">Health agent off</option><option value="fail">Cleanup fails</option><option value="noterm">Terminal disabled</option>
+    <option value="badpass">Wrong SSH password</option></select></label>
+  <span style="opacity:.7">Sample data only.</span>
+</div>
+<div class="stage"><div class="device" id="device"></div></div>
+<script>
+const P={home:'M3 11l9-8 9 8M5 10v10h14V10',bill:'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',photo:'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4',
+server:'M4 4h16v7H4zM4 13h16v7H4zM8 7.5h.01M8 16.5h.01',more:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+refresh:'M20 11a8 8 0 10-2 6M20 5v6h-6',chev:'M9 6l6 6-6 6',back:'M19 12H5M11 6l-6 6 6 6',term:'M4 5h16v14H4zM7 9l3 3-3 3M13 15h4',
+warn:'M12 4l9 16H3zM12 10v4M12 17h.01',disk:'M4 6c0-4 16-4 16 0s-16 4-16 0v12c0 4 16 4 16 0V6',broom:'M14 4l6 6M12 8l4 4-6 8-7-7zM7 13l4 4',
+clock:'M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2',cpu:'M7 7h10v10H7zM9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4',
+tool:'M14 6a4 4 0 00-5 5l-6 6 4 4 6-6a4 4 0 005-5l-3 3-3-3z'};
+const I=n=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`;
+const gb=v=>v.toFixed(1)+' GB';
+const DRIVE=[['Swap file',16,1],['Docker',6,2],['System files',3.3,3],['Snaps',1.1,4],['Logs',0.5,5],['Package cache',0.5,6],['Other',0.6,7]];
+const CLEAN=[
+ {id:'docker',name:'Docker leftovers',size:1.6,cat:'Docker',on:true,note:'The next server rebuild is slower.',items:['Build cache, 27 entries · 1.6 GB','2 untagged images · 4 MB']},
+ {id:'pkg',name:'Package cache and old kernels',size:0.5,cat:'Package cache',on:true,note:'The running kernel is never removed.',items:['Downloaded packages · 380 MB','linux-image-6.8.0-90-generic · 70 MB','linux-modules-6.8.0-90-generic · 50 MB']},
+ {id:'logs',name:'System logs',size:0.3,cat:'Logs',on:true,note:'Older log history is gone.',items:['Journal trimmed to 200 MB','12 rotated log files']},
+ {id:'snaps',name:'Old snap versions',size:0.4,cat:'Snaps',on:false,note:'You cannot roll back to them, and their saved data copy goes too.',items:['core-tools, revision 406','media-helper, revision 52']}];
+const PROCS=[['database','postgres',2.1,182],['dockerd','root',3.0,68],['homeops-api','999',1.6,44],['containerd','root',2.9,35],['rsyslogd','syslog',0.3,41],['homeops-agent','999',0.8,28],['tailscaled','root',0.4,52],['systemd-journald','root',0.2,31]];
+const SVC=[['web-server','A high performance web server','failed',['Starting web-server...','bind() to 0.0.0.0:80 failed (98: Address already in use)','web-server.service: Failed with result exit-code.']],
+ ['disk-check','Weekly disk check','failed',['Reading block 4096...','Input/output error','disk-check.service: Main process exited, code=exited, status=1']],
+ ['ssh','OpenBSD Secure Shell server','running'],['docker','Docker Application Container Engine','running'],['containerd','containerd container runtime','running'],
+ ['cron','Regular background program processing daemon','running'],['smartmontools','Drive health monitoring','running'],['rsyslog','System logging service','running'],['tailscaled','Tailscale node agent','running']];
+const JOBS=[['Nightly backup','homeops-backup','OK today 02:30','Tomorrow 02:30'],['Server status','homeops-hostinfo','OK 40 s ago','In 20 s'],['Drive scan','homeops-scan','OK 12 min ago','In 18 min'],['Daily package check','apt-daily','OK today 08:46','Today 19:12'],['Log rotation','logrotate','OK today 00:00','Tonight 00:00'],['SSD trim','fstrim','Failed Monday','Next Monday']];
+const S={tab:'System',role:'admin',state:'ok',view:'Processes',sort:'CPU',q:'',open:null,sel:{},done:{},busy:false,failed:false,freed:0,modal:null,term:null,lines:[],ctrl:false};
+CLEAN.forEach(c=>S.sel[c.id]=c.on);
+const admin=()=>S.role==='admin';
+const tabs=()=>['Health','System','Tasks','Services','Usage','Storage'].filter(t=>t!=='Tasks'||admin());
+const empty=(icon,t,msg,extra='')=>`<div class="empty"><div class="badge">${I(icon)}</div><h2 style="margin:0 0 6px">${t}</h2><p class="muted">${msg}</p>${extra}</div>`;
+const banner=(tone,msg,act='')=>`<div class="banner ${tone}" role="status">${I('warn')}<span class="grow">${msg}</span>${act}</div>`;
+const skeleton=()=>`<div class="wrap">${[36,190,240,140].map(h=>`<div class="skel" style="height:${h}px;margin-bottom:16px"></div>`).join('')}</div>`;
+const header=(t,sub,acts='')=>`<div class="head"><div><h1>${t}</h1><p class="muted">${sub}</p></div>${acts}</div>`;
+const upgrade='<pre>git pull\ncd infra && docker compose up -d --build\nsudo ./host/install.sh\n./web/fetch-web.sh</pre>';
+const left=c=>S.done[c.id]?0:c.size;
+
+function system(){
+ if(S.state==='missing')return empty('tool','Server scripts are not installed','Specs, the drive breakdown and cleanup need a small script on the server.','<pre>sudo ./infra/host/install.sh</pre>');
+ const used=28-S.freed, cats=DRIVE.map(([n,v,c])=>{const cut=CLEAN.filter(x=>x.cat===n&&S.done[x.id]).reduce((a,x)=>a+x.size,0);return[n,Math.max(v-cut,0.1),c]});
+ const sum=CLEAN.filter(c=>S.sel[c.id]).reduce((a,c)=>a+left(c),0);
+ const rows=CLEAN.map(c=>{
+  const busy=S.busy&&S.sel[c.id]&&!S.done[c.id], fail=S.failed&&c.id==='pkg';
+  return `<div class="row">${admin()?`<input type="checkbox" data-sel="${c.id}" aria-label="Select ${c.name}" ${S.sel[c.id]&&!S.done[c.id]?'checked':''} ${S.done[c.id]||S.busy?'disabled':''}>`:''}
+   <div class="grow"><div class="title">${c.name}</div><div class="muted">${fail?'<span style="color:var(--bad)">Another update is running. Try again in a few minutes.</span>':c.note}</div></div>
+   ${busy?'<span class="spin" aria-label="Cleaning"></span>':S.done[c.id]?'<span class="pill ok">Cleaned</span>':fail?'<button class="text" data-act="retry">Retry</button>':`<span class="size">${gb(c.size)}</span>`}
+   <button class="iconbtn" data-open="${c.id}" aria-expanded="${S.open===c.id}" aria-label="Show what ${c.name} removes">${I('chev')}</button></div>
+   ${S.open===c.id?`<ul class="detail">${c.items.map(x=>`<li>${x}</li>`).join('')}</ul>`:''}`}).join('');
+ const advice=(t,sub,k)=>`<div class="row"><div class="badge info">${I('tool')}</div><div class="grow"><div class="title">${t}</div><div class="muted">${sub}</div></div><button class="text" data-how="${k}">How to fix</button></div>`;
+ return `<div class="wrap">${header('System',S.state==='stale'?'Last scan 3 hours ago':'home-server · scanned 12 min ago',
+  (S.state==='stale'?'<span class="pill warn">Stale</span>':'')+(admin()?`<button class="btn" data-act="scan">${I('refresh')}Scan now</button>`:''))}
+ ${S.state==='old'?banner('warn','Server scripts are out of date. Run <code>sudo ./infra/host/install.sh</code> on the server.'):''}
+ <div class="cols"><div>
+  <h2>System drive</h2><div class="card pad"><div><span class="big">${gb(used)}</span> <span class="muted">of 57.0 GB used · ${gb(57-used)} free</span></div>
+   <div class="bar" role="img" aria-label="Drive use by category, listed below">${cats.map(([n,v,c])=>`<i style="width:${v/57*100}%;background:var(--c${c})" title="${n}: ${gb(v)}"></i>`).join('')}</div>
+   <div class="legend">${cats.map(([n,v,c])=>`<div><span class="dot" style="background:var(--c${c})"></span>${n}<b>${gb(v)}</b></div>`).join('')}</div></div>
+  <h2>Free up space</h2><div class="card">${rows}
+   ${admin()?`<div class="foot"><span class="muted">${S.freed?`Just now · freed ${gb(S.freed)}`:'Last cleanup 3 days ago · freed 2.1 GB'} <button class="text" data-act="history">History</button></span>
+   <button class="btn primary" data-act="confirm" ${sum&&!S.busy?'':'disabled'}>${I('broom')}${S.busy?'Cleaning…':sum?'Clean selected · '+gb(sum):'Nothing selected'}</button></div>`
+   :'<div class="foot"><span class="muted">Only an admin can clean up.</span></div>'}</div>
+ </div><div>
+  <h2>Worth fixing</h2><div class="card">${advice('58 GB of the drive is not in use','The system volume is smaller than the drive.','lv')}${advice('The swap file is larger than needed','16 GB of swap for 1.7 GB of memory.','swap')}</div>
+  <h2>This server</h2><div class="card pad"><dl>${[['Model','Mini PC (example)'],['Processor','2 cores · 2.1 GHz'],['Memory','1.7 GB'],['Swap','16 GB'],['System','Ubuntu 24.04 LTS'],['Kernel','6.8.0'],['Docker','28.1'],['System drive','120 GB SSD'],['Storage drive','250 GB HDD'],['Address','192.168.1.10'],['Up for','11 days']].map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></div>
+ </div></div></div>`}
+
+function tasks(){
+ const missing=S.state==='missing', failed=SVC.filter(s=>s[2]==='failed').length;
+ let body;
+ if(S.view==='Processes'){
+  if(S.state==='agent')body=empty('cpu','The health agent is off','Processes come from the health agent.','<pre>docker compose --profile health up -d</pre>');
+  else{const i=S.sort==='CPU'?2:3;body=`<div style="margin-bottom:10px" class="muted">Sort by <div class="seg">${['CPU','Memory'].map(k=>`<button data-sort="${k}" aria-pressed="${S.sort===k}">${k}</button>`).join('')}</div></div>
+   <div class="card">${[...PROCS].sort((a,b)=>b[i]-a[i]).map(p=>`<div class="row"><div class="grow"><div class="title">${p[0]}</div><div class="muted">${p[1]}</div></div><span class="size" style="width:52px;text-align:right">${p[2].toFixed(1)}%</span><span class="size" style="width:66px;text-align:right">${p[3]} MB</span></div>`).join('')}</div>`}
+ }else if(missing)body=empty('tool','Server scripts are not installed','Services and scheduled jobs need the server script.','<pre>sudo ./infra/host/install.sh</pre>');
+ else if(S.view==='Services'){
+  body=`<input class="field" id="q" type="search" placeholder="Search services" aria-label="Search services" value="${S.q}" style="margin-bottom:12px"><div class="card" id="svc">${services()}</div>`;
+ }else body=`<div class="card">${JOBS.map(j=>{const bad=j[2].startsWith('Failed');return`<div class="row"><div class="badge ${bad?'bad':'ok'}">${I('clock')}</div><div class="grow"><div class="title">${j[0]}</div><div class="muted">${j[1]} · next ${j[3]}</div></div><span class="pill ${bad?'bad':'ok'}">${j[2]}</span></div>`}).join('')}</div>
+  <h2>Cron</h2><div class="card"><div class="row"><div class="grow"><div class="title">certbot renew</div><div class="muted">Sundays at 03:00 · root</div></div></div></div>`;
+ return `<div class="wrap">${header('Tasks',S.state==='stale'?'Last update 14 min ago':'Live · what is running on home-server',
+  (S.state==='stale'?'<span class="pill warn">Stale</span>':'')+`<button class="btn" data-act="term">${I('term')}Terminal</button>`)}
+ ${S.state==='old'?banner('warn','Server scripts are out of date. Run <code>sudo ./infra/host/install.sh</code> on the server.'):''}
+ ${missing?'':banner('bad',`${failed} units need attention`,'<button class="text" data-act="failed">View</button>')}
+ <div style="margin:16px 0"><div class="seg" role="group" aria-label="What to show">${['Processes','Services','Scheduled'].map(v=>`<button data-view="${v}" aria-pressed="${S.view===v}">${v}</button>`).join('')}</div></div>${body}</div>`}
+
+function services(){
+ const list=SVC.filter(s=>(s[0]+s[1]).toLowerCase().includes(S.q.toLowerCase()));
+ return list.length?list.map(s=>{const bad=s[2]==='failed',tag=bad?'button':'div';return`<${tag} class="row" ${bad?`data-log="${s[0]}"`:''}><div class="badge ${bad?'bad':'ok'}">${I('server')}</div><div class="grow"><div class="title">${s[0]}</div><div class="muted">${s[1]}</div></div><span class="pill ${bad?'bad':'ok'}">${bad?'Failed':'Running'}</span>${bad?I('chev'):''}</${tag}>`}).join(''):'<div class="row muted">No service matches.</div>'}
+
+function content(){
+ if(S.state==='loading')return skeleton();
+ if(S.state==='server'&&(S.tab==='System'||S.tab==='Tasks'))return empty('refresh','Update the server','This app is newer than your server. Run these in the HomeOps folder on the server.',upgrade);
+ if(S.tab==='System')return system();
+ if(S.tab==='Tasks')return tasks();
+ if(S.tab==='Health')return `<div class="wrap">${header('home-server','Live · up 11 days')}<h2>Storage</h2><div class="card"><button class="row" data-tab="System"><div class="badge ${28-S.freed>45?'warn':'ok'}">${I('disk')}</div><div class="grow"><div class="title">System drive · ${Math.round((28-S.freed)/57*100)}% used</div><div class="muted">${gb(28-S.freed)} of 57.0 GB · tap to see what uses it</div></div>${I('chev')}</button></div><p class="muted" style="margin-top:12px">The rest of Health does not change.</p></div>`;
+ return empty('server',S.tab,'This tab does not change.')}
+
+function modal(){
+ const m=S.modal;if(!m)return'';
+ const box=(t,b,a='<button class="btn primary" data-act="close">Close</button>')=>`<div class="scrim"><div class="dialog" role="dialog" aria-modal="true" aria-label="${t}"><h3>${t}</h3>${b}<div class="actions">${a}</div></div></div>`;
+ if(m==='confirm'){const l=CLEAN.filter(c=>S.sel[c.id]&&!S.done[c.id]);return box('Clean up the system drive?',`<ul class="detail" style="padding:0">${l.map(c=>`<li><b style="color:var(--ink)">${c.name}</b> · ${gb(c.size)}<br>${c.note}</li>`).join('')}</ul><p class="muted" style="margin-top:10px">Your files, app data and Docker volumes are not touched.</p>`,`<button class="text" data-act="close">Cancel</button><button class="btn primary" data-act="run">Clean · ${gb(l.reduce((a,c)=>a+c.size,0))}</button>`)}
+ if(m==='history')return box('Cleanup history','<dl><dt>18 Dec, 21:04 · Admin</dt><dd>2.1 GB</dd><dt>2 Dec, 09:12 · Admin</dt><dd>0.8 GB</dd><dt>14 Nov, 18:40 · Admin</dt><dd>3.4 GB</dd></dl>');
+ if(m==='lv')return box('Use the whole drive','<p class="muted">Run on the server after a backup. Check the free space first with <code>sudo vgs</code>. This is hard to undo.</p><pre>sudo lvextend -l +100%FREE -r "$(findmnt -no SOURCE /)"</pre>','<button class="text" data-act="copy">Copy</button><button class="btn primary" data-act="close">Close</button>');
+ if(m==='swap')return box('Shrink the swap file','<p class="muted">Run on the server, one line at a time. A temporary swap file keeps memory safe.</p><pre>sudo fallocate -l 4G /swap.new && sudo chmod 600 /swap.new && sudo mkswap /swap.new && sudo swapon /swap.new\nsudo swapoff /swap.img\nsudo rm /swap.img && sudo fallocate -l 4G /swap.img && sudo chmod 600 /swap.img\nsudo mkswap /swap.img && sudo swapon /swap.img\nsudo swapoff /swap.new && sudo rm /swap.new</pre>','<button class="text" data-act="copy">Copy</button><button class="btn primary" data-act="close">Close</button>');
+ const s=SVC.find(x=>x[0]===m);return box(`${s[0]}.service`,`<span class="pill bad">Failed</span><pre>${s[3].join('\n')}</pre><p class="muted">To fix it, open the terminal.</p>`,'<button class="text" data-act="term">Open terminal</button><button class="btn primary" data-act="close">Close</button>')}
+
+function terminal(){
+ if(!S.term)return'';
+ const bar=(pill,extra='')=>`<div class="termbar"><button class="iconbtn" data-act="leave" aria-label="Back">${I('back')}</button><strong class="grow">Terminal</strong>${pill}${extra}</div>`;
+ if(S.state==='noterm')return`<div class="term">${bar('')}${empty('term','Terminal is turned off','To allow it, set the SSH target in infra/.env on the server, then restart.','<pre>TERMINAL_SSH_HOST=host.docker.internal\ndocker compose up -d</pre>')}</div>`;
+ if(S.term==='login')return`<div class="term">${bar('')}<div class="page"><form class="card pad" id="login" style="max-width:420px;margin:0 auto;display:grid;gap:12px">
+  <div><h1>Sign in to the server</h1><p class="muted">Use your server's SSH account. The password is not saved.</p></div>
+  ${banner('warn','This address is not encrypted. Your password crosses the home network in clear text. Use the Tailscale address to protect it.')}
+  <label>Username<input class="field" id="user" autocomplete="off" value="admin"></label><label>Password<input class="field" id="pass" type="password" autocomplete="off" placeholder="Any text in this prototype"></label>
+  ${S.loginError?'<p style="color:var(--bad)" role="alert">Wrong username or password. 4 tries left before a short wait.</p>':''}
+  <button class="btn primary">Connect</button></form></div></div>`;
+ const over=S.term==='ended';
+ return`<div class="term">${bar(`<span class="pill ${over?'warn':'ok'}">${over?'Session ended':'Connected'}</span>`,over?'<button class="text" data-act="term">Reconnect</button>':'')}
+  <div class="screen" id="screen">${S.lines.join('\n')}${over?'':'\nadmin@home-server:~$ <input id="cmd" aria-label="Command" autocomplete="off" autocapitalize="off" spellcheck="false">'}</div>
+  ${over?'':`<div class="keys">${['Esc','Tab','Ctrl','←','↑','↓','→','|','~','/'].map(k=>`<button data-key="${k}" ${k==='Ctrl'?`aria-pressed="${S.ctrl}"`:''}>${k}</button>`).join('')}</div>`}</div>`}
+
+function render(){
+ if(!tabs().includes(S.tab))S.tab='System';
+ const d=document.getElementById('device'),sc=d.querySelector('.page'),top=sc?sc.scrollTop:0;
+ const nav=[['home','Home'],['bill','Bills'],['photo','Gallery'],['server','Server'],['more','More']].map(([i,l])=>`<div class="${l==='Server'?'on':''}">${I(i)}<span>${l}</span></div>`).join('');
+ d.innerHTML=`<div class="shell"><nav class="side" aria-label="Main">${nav}</nav><div class="main"><div class="appbar"><span>HomeOps</span><span>AD</span></div>
+  <div class="tabs" role="tablist">${tabs().map(t=>`<button role="tab" aria-selected="${t===S.tab}" data-tab="${t}">${t}</button>`).join('')}</div>
+  <main class="page">${content()}</main><nav class="bottom" aria-label="Main">${nav}</nav></div></div>${terminal()}${modal()}`;
+ d.querySelector('.page').scrollTop=top;
+ const sel=d.querySelector('[aria-selected=true]'),bar=sel.parentElement;bar.scrollLeft=sel.offsetLeft-bar.offsetLeft-60;
+ const c=document.getElementById('cmd');if(c){c.focus({preventScroll:true});const s=document.getElementById('screen');s.scrollTop=s.scrollHeight}}
+
+const OUT={help:'Try: ls, df -h, uptime, exit',ls:'homeops  notes.txt',uptime:' 14:12 up 11 days,  1 user,  load average: 0.01, 0.03, 0.08','df -h':'Filesystem   Size  Used Avail Use% Mounted on\n/dev/root     57G   28G   29G  49% /'};
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button');if(!b)return;const a=b.dataset;
+ if(a.tab){S.tab=a.tab;S.open=null}else if(a.view)S.view=a.view;else if(a.sort)S.sort=a.sort;else if(a.open)S.open=S.open===a.open?null:a.open;
+ else if(a.log)S.modal=a.log;else if(a.how)S.modal=a.how;
+ else if(a.key){const c=document.getElementById('cmd');if(a.key==='Ctrl'){S.ctrl=!S.ctrl;b.setAttribute('aria-pressed',S.ctrl)}else if(a.key==='Tab'){c.value+='  '}else if(a.key.length===1&&'|~/'.includes(a.key))c.value+=a.key;c.focus();return}
+ else switch(a.act){
+  case'close':S.modal=null;break;case'confirm':S.modal='confirm';break;case'history':S.modal='history';break;
+  case'copy':b.textContent='Copied';return;
+  case'scan':b.innerHTML='<span class="spin"></span>Scanning…';setTimeout(render,1200);return;
+  case'failed':S.view='Services';S.q='';break;
+  case'term':S.modal=null;S.term='login';S.loginError=false;break;
+  case'leave':S.term=null;break;
+  case'retry':S.failed=false;S.state='ok';document.getElementById('state').value='ok';run();return;
+  case'run':S.modal=null;run();return}
+ render()});
+function run(){S.busy=true;S.failed=false;render();setTimeout(()=>{S.busy=false;CLEAN.forEach(c=>{if(!S.sel[c.id]||S.done[c.id])return;if(S.state==='fail'&&c.id==='pkg'){S.failed=true;return}S.done[c.id]=true;S.freed+=c.size});render()},1600)}
+document.addEventListener('change',e=>{const t=e.target;
+ if(t.dataset.sel){S.sel[t.dataset.sel]=t.checked;render()}
+ if(t.id==='dev')document.getElementById('device').className='device '+t.value;
+ if(t.id==='theme')document.documentElement.dataset.theme=t.value;
+ if(t.id==='role'){S.role=t.value;S.term=null;S.modal=null;render()}
+ if(t.id==='state'){Object.assign(S,{state:t.value,done:{},freed:0,failed:false,busy:false,modal:null,term:null});CLEAN.forEach(c=>S.sel[c.id]=c.on);
+  if(['noterm','badpass'].includes(t.value)){S.role='admin';document.getElementById('role').value='admin';S.tab='Tasks';S.term='login'}
+  if(t.value==='agent'){S.tab='Tasks';S.view='Processes'}render()}});
+document.addEventListener('input',e=>{if(e.target.id==='q'){S.q=e.target.value;document.getElementById('svc').innerHTML=services()}});
+document.addEventListener('submit',e=>{e.preventDefault();if(S.state==='badpass'){S.loginError=true}else{S.term='shell';S.lines=['Welcome to Ubuntu 24.04 LTS','Sample shell. Type help.']}render()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&S.modal){S.modal=null;render();return}
+ if(e.target.id!=='cmd'||e.key!=='Enter')return;const v=e.target.value.trim();S.lines.push('admin@home-server:~$ '+v.replace(/</g,'&lt;'));
+ if(v==='exit'){S.lines.push('logout');S.term='ended'}else if(v)S.lines.push(OUT[v]||v.replace(/</g,'&lt;')+': command not found');render()});
+render();
+</script>
+</body>
+</html>

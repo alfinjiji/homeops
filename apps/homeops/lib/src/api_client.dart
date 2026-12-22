@@ -4,10 +4,13 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
+import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'cache_store.dart';
 import 'models.dart';
 import 'models_media.dart';
+import 'models_system.dart';
+import 'terminal_socket_io.dart' if (dart.library.js_interop) 'terminal_socket_web.dart';
 import 'web_store_stub.dart' if (dart.library.js_interop) 'web_store.dart';
 
 abstract class TokenStore {
@@ -802,6 +805,57 @@ class ApiClient {
     return (j['items'] as List? ?? const [])
         .map((e) => ServerHost.fromJson((e as Map).cast<String, dynamic>()))
         .toList();
+  }
+
+  Future<SystemInfo> getSystem() async {
+    try {
+      return SystemInfo.fromJson(await _request('GET', '/server/system'));
+    } on ApiException catch (e) {
+      if (e.status == 404) return const SystemInfo(supported: false);
+      rethrow;
+    }
+  }
+
+  /// Asks the server to run these cleanups (names from [CleanupOption.id], or
+  /// `scan`). Answers 409 when one is already running.
+  Future<void> startCleanup(List<String> actions) async {
+    await _request('POST', '/server/cleanup', body: {'actions': actions, 'confirm': true});
+  }
+
+  /// A single-use pass for the terminal's WebSocket (admins only).
+  Future<String> createTerminalTicket() async =>
+      (await _request('POST', '/server/terminal/tickets'))['ticket'] as String;
+
+  /// True when the address in use is plain http outside the app's own tunnel,
+  /// so a password typed into the terminal would cross the network unencrypted.
+  bool get terminalIsUnencrypted {
+    final u = Uri.tryParse(_origin);
+    return routeUrl == null &&
+        u != null &&
+        u.scheme == 'http' &&
+        u.host != 'localhost' &&
+        u.host != '127.0.0.1';
+  }
+
+  WebSocketChannel openTerminalSocket(String ticket) {
+    final base = Uri.parse(_origin);
+    return connectTerminalSocket(
+      base.replace(
+        scheme: base.scheme == 'https' ? 'wss' : 'ws',
+        path: '${base.path.replaceAll(RegExp(r'/+$'), '')}/server/terminal/socket',
+        queryParameters: {'ticket': ticket},
+      ),
+      extraHeaders,
+    );
+  }
+
+  Future<TasksInfo> getTasks() async {
+    try {
+      return TasksInfo.fromJson(await _request('GET', '/server/tasks'));
+    } on ApiException catch (e) {
+      if (e.status == 404) return const TasksInfo(supported: false);
+      rethrow;
+    }
   }
 
   Future<List<ServerService>> getServerServices() async {

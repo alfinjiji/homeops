@@ -1,0 +1,630 @@
+#!/usr/bin/env python3
+"""The server monitoring jobs that need root on the host, for HomeOps.
+
+  homeops-upkeep report   specs, services, timers and cron jobs -> system.json
+  homeops-upkeep scan     drive use, cleanup estimates and advice -> scan.json
+  homeops-upkeep run      carry out the cleanups asked for in requests/
+
+The app can only ask for a fixed action by name (see ACTIONS). It cannot pass
+a path or an argument, and every request is checked before anything runs.
+
+The containers stay unprivileged: they only read the resulting files, which
+belong to the `homeops-read` group. Installed by infra/host/install.sh.
+"""
+
+import glob
+import grp
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+
+SCHEMA = 1
+STATE_DIR = os.environ.get("HOMEOPS_STATE_DIR", "/var/lib/homeops")
+ROOT = os.environ.get("HOMEOPS_ROOT", "/")  # tests point this at a fake tree
+GROUP = "homeops-read"
+LOG_LINES = 20
+
+
+def path(p):
+    return os.path.join(ROOT, p.lstrip("/"))
+
+
+def now_iso(epoch=None):
+    return datetime.fromtimestamp(time.time() if epoch is None else epoch, timezone.utc).isoformat()
+
+
+def run(*cmd, timeout=30, env=None):
+    """The finished process, or None when the tool is missing or hangs."""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+                              timeout=timeout, env=env)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def output(*cmd, **kw):
+    r = run(*cmd, **kw)
+    return r.stdout if r is not None and r.returncode == 0 else ""
+
+
+def output_json(*cmd, **kw):
+    try:
+        return json.loads(output(*cmd, **kw))
+    except ValueError:
+        return None
+
+
+def read(p):
+    try:
+        with open(p, errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def group_id():
+    try:
+        return grp.getgrnam(GROUP).gr_gid
+    except KeyError:
+        return None
+
+
+def save(name, data):
+    """Writes atomically, readable by root and the API's group only."""
+    fd, tmp = tempfile.mkstemp(dir=STATE_DIR)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f)
+    gid = group_id()
+    if gid is not None and os.geteuid() == 0:
+        os.chown(tmp, 0, gid)
+    os.chmod(tmp, 0o640)
+    os.replace(tmp, os.path.join(STATE_DIR, name))
+
+
+# --- report -------------------------------------------------------------
+
+
+def meminfo():
+    return {m.group(1): int(m.group(2)) * 1024
+            for m in re.finditer(r"^(\w+):\s+(\d+) kB", read(path("/proc/meminfo")), re.M)}
+
+
+def disks():
+    j = output_json("lsblk", "-J", "-b", "-d", "-o", "NAME,TYPE,SIZE,MODEL,ROTA,TRAN") or {}
+    return [{
+        "name": d.get("name"),
+        "model": (d.get("model") or "").strip() or None,
+        "size_bytes": int(d.get("size") or 0),
+        "type": "usb" if d.get("tran") == "usb" else
+                "hdd" if d.get("rota") in (True, "1") else "ssd",
+    } for d in j.get("blockdevices", []) if d.get("type") == "disk"]
+
+
+def addresses():
+    out = []
+    for link in output_json("ip", "-j", "-4", "addr", "show", "scope", "global") or []:
+        name = link.get("ifname", "")
+        if name.startswith(("docker", "br-", "veth", "virbr")):
+            continue
+        out += [{"interface": name, "address": a["local"]}
+                for a in link.get("addr_info", []) if a.get("local")]
+    return out
+
+
+def specs():
+    mem = meminfo()
+    vendor = read(path("/sys/class/dmi/id/sys_vendor")).strip()
+    product = read(path("/sys/class/dmi/id/product_name")).strip()
+    model = " ".join(p for p in (vendor, product) if p)
+    model = model or read(path("/proc/device-tree/model")).strip("\x00\n ") or None
+    cpu = re.search(r"^(?:model name|Model)\s*:\s*(.+)$", read(path("/proc/cpuinfo")), re.M)
+    release = dict(line.split("=", 1) for line in read(path("/etc/os-release")).splitlines()
+                   if "=" in line)
+    uptime = read(path("/proc/uptime")).split()
+    return {
+        "model": model,
+        "cpu": cpu.group(1).strip() if cpu else None,
+        "cores": os.cpu_count(),
+        "memory_bytes": mem.get("MemTotal"),
+        "swap_bytes": mem.get("SwapTotal"),
+        "os": release.get("PRETTY_NAME", "").strip('"') or None,
+        "kernel": os.uname().release,
+        "docker_version": output("docker", "version", "--format", "{{.Server.Version}}").strip() or None,
+        "uptime_s": int(float(uptime[0])) if uptime else None,
+        "drives": disks(),
+        "addresses": addresses(),
+    }
+
+
+def services():
+    listed = {}
+    for extra in (["--type=service", "--all"], ["--state=failed"]):
+        for u in output_json("systemctl", "list-units", *extra, "--output=json") or []:
+            if u.get("load") != "not-found":
+                listed[u["unit"]] = u
+    out = []
+    for name, u in sorted(listed.items()):
+        log = []
+        if u.get("active") == "failed":
+            text = output("journalctl", "-u", name, "-n", str(LOG_LINES), "--no-pager",
+                          "-o", "short")
+            log = [line[:300] for line in text.splitlines()]
+        out.append({"name": name, "description": u.get("description", ""),
+                    "state": u.get("active", "unknown"), "sub": u.get("sub", ""), "log": log})
+    return out
+
+
+def results_of(units):
+    """unit -> Result, from one `systemctl show` call."""
+    if not units:
+        return {}
+    text = output("systemctl", "show", "--property=Id", "--property=Result", *units)
+    out = {}
+    for block in text.split("\n\n"):
+        props = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        if "Id" in props:
+            out[props["Id"]] = props.get("Result")
+    return out
+
+
+def timers():
+    rows = output_json("systemctl", "list-timers", "--all", "--output=json") or []
+    results = results_of([r["activates"] for r in rows if r.get("activates")])
+
+    def stamp(usec):
+        return now_iso(usec / 1e6) if usec else None
+
+    return sorted(({
+        "name": r.get("unit", ""),
+        "unit": r.get("activates") or "",
+        "last_run": stamp(r.get("last")),
+        "result": results.get(r.get("activates")) if r.get("last") else None,
+        "next_run": stamp(r.get("next")),
+    } for r in rows), key=lambda t: t["name"])
+
+
+GUARDS = {"test", "[", "[[", "cd", "true", ":", "export", "sleep", "fi", "do", "done", "}", ")"}
+
+
+def program(command):
+    """The program a cron line runs, past any `test -x … &&` guard. Arguments
+    are left out on purpose: they can hold passwords and keys."""
+    for part in re.split(r"&&|\|\||;|\bthen\b", command):
+        for word in part.split():
+            word = word.strip("(){}\"'")
+            if not word or word in ("if", "!", "command", "exec") or re.match(r"^\w+=", word):
+                continue
+            if word in GUARDS or word[0] in "-<>|&[]":
+                break
+            return os.path.basename(word)
+    return None
+
+
+def cron_lines(text, user):
+    """[schedule, user, program] for a crontab. `user` is None for the system
+    format, where the user is a field of its own."""
+    out = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or re.match(r"^\w+\s*=", line):
+            continue
+        if "run-parts" in line:  # listed as its scripts instead
+            continue
+        fields = 1 if line.startswith("@") else 5
+        parts = line.split(None, fields + (0 if user else 1))
+        if len(parts) <= fields + (0 if user else 1):
+            continue
+        name = program(parts[-1])
+        if name:
+            out.append({"schedule": " ".join(parts[:fields]),
+                        "user": user or parts[fields], "program": name})
+    return out
+
+
+def cron():
+    out = cron_lines(read(path("/etc/crontab")), None)
+    for f in sorted(glob.glob(path("/etc/cron.d/*"))):
+        out += cron_lines(read(f), None)
+    for f in sorted(glob.glob(path("/var/spool/cron/crontabs/*"))):
+        out += cron_lines(read(f), os.path.basename(f))
+    for period in ("hourly", "daily", "weekly", "monthly"):
+        for f in sorted(glob.glob(path(f"/etc/cron.{period}/*"))):
+            if os.access(f, os.X_OK):
+                out.append({"schedule": "@" + period, "user": "root",
+                            "program": os.path.basename(f)})
+    return out
+
+
+def report():
+    save("system.json", {
+        "schema": SCHEMA,
+        "updated_at": now_iso(),
+        "specs": specs(),
+        "services": services(),
+        "timers": timers(),
+        "cron": cron(),
+    })
+
+
+# --- scan ---------------------------------------------------------------
+
+GIB = 1 << 30
+JOURNAL_KEEP = 200 * 1000 * 1000
+ROTATED = re.compile(r"\.(\d+|gz|xz|old)$")
+KERNEL = re.compile(r"^linux-.*\d+\.\d+\.\d+-\d+")
+
+
+def size_of(text):
+    """Bytes from the "1.6GB (100%)" style that docker and journalctl print."""
+    m = re.match(r"\s*([\d.]+)\s*([kKMGT]?)(i?)B?", text or "")
+    if not m or not m.group(1):
+        return 0
+    base = 1024 if m.group(3) else 1000
+    return int(float(m.group(1)) * base ** "_KMGT".index(m.group(2).upper() or "_"))
+
+
+def drive():
+    v = os.statvfs(path("/"))
+    return {"total_bytes": v.f_blocks * v.f_frsize,
+            "used_bytes": (v.f_blocks - v.f_bfree) * v.f_frsize,
+            "free_bytes": v.f_bavail * v.f_frsize}
+
+
+def du(*names):
+    """Bytes under each folder that is on the system drive. One `du` run, so a
+    hard link shared by two of them is counted once."""
+    root = os.stat(path("/")).st_dev
+    wanted = []
+    for name in names:
+        try:
+            if os.stat(path(name)).st_dev == root:
+                wanted.append(path(name))
+        except OSError:
+            pass
+    if not wanted:
+        return 0
+    r = run("du", "-x", "-s", "-B1", *wanted, timeout=600)
+    if r is None:
+        return 0
+    return sum(int(line.split()[0]) for line in r.stdout.splitlines() if line[:1].isdigit())
+
+
+def swap_files():
+    """(path, bytes) of swap files on the system drive; partitions do not count."""
+    out = []
+    root = os.stat(path("/")).st_dev
+    for line in read(path("/proc/swaps")).splitlines()[1:]:
+        f = line.split()
+        if len(f) < 3 or f[1] != "file":
+            continue
+        try:
+            st = os.stat(path(f[0]))
+        except OSError:
+            continue
+        if st.st_dev == root:
+            out.append((f[0], st.st_size))
+    return out
+
+
+def categories(used):
+    sizes = {
+        "swap": sum(size for _, size in swap_files()),
+        "docker": du("/var/lib/docker", "/var/lib/containerd"),
+        "system": du("/usr", "/boot", "/etc"),
+        "snaps": du("/var/lib/snapd", "/var/snap"),
+        "logs": du("/var/log"),
+        "package_cache": du("/var/cache/apt"),
+        "home": du("/home", "/root"),
+    }
+    # Sizes change while they are measured; never report more than is used.
+    excess = sum(sizes.values()) - used
+    for key in sorted(sizes, key=sizes.get, reverse=True):
+        cut = min(sizes[key], max(excess, 0))
+        sizes[key] -= cut
+        excess -= cut
+    sizes["other"] = max(used - sum(sizes.values()), 0)
+    return [{"key": k, "bytes": v} for k, v in sizes.items() if v > 0]
+
+
+def docker_leftovers():
+    cache = 0
+    for line in output("docker", "system", "df", "--format", "{{json .}}", timeout=120).splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if row.get("Type") == "Build Cache":
+            cache = size_of(row.get("Reclaimable"))
+    detail = output_json("docker", "system", "df", "-v", "--format", "{{json .}}", timeout=120) or {}
+    dangling = [i for i in detail.get("Images") or []
+                if i.get("Repository") == "<none>" and i.get("Tag") == "<none>"
+                and str(i.get("Containers")) == "0"]
+    images = sum(size_of(i.get("UniqueSize")) for i in dangling)
+    items = []
+    if cache:
+        items.append({"name": "Build cache", "bytes": cache})
+    if dangling:
+        items.append({"name": f"{len(dangling)} unused image layers", "bytes": images})
+    return cache + images, items
+
+
+def running_kernel():
+    """"6.8.0-50" from "6.8.0-50-generic"."""
+    release = os.uname().release
+    m = re.match(r"\d+\.\d+\.\d+-\d+", release)
+    return m.group(0) if m else release
+
+
+def old_kernels():
+    """Kernel packages apt no longer needs. The running kernel is never one."""
+    text = output("apt-get", "-s", "autoremove", timeout=120)
+    running = running_kernel()
+    return [name for name in re.findall(r"^Remv (\S+)", text, re.M)
+            if KERNEL.match(name) and running not in name]
+
+
+def packages():
+    cached = 0
+    for f in glob.glob(path("/var/cache/apt/archives/*.deb")):
+        try:
+            cached += os.path.getsize(f)
+        except OSError:
+            pass
+    items = [{"name": "Downloaded packages", "bytes": cached}] if cached else []
+    old = old_kernels()
+    if old:
+        sizes = dict(line.split("\t") for line in
+                     output("dpkg-query", "-W", "-f=${Package}\t${Installed-Size}\n", *old).splitlines()
+                     if "\t" in line)
+        items += [{"name": name, "bytes": int(sizes.get(name) or 0) * 1024} for name in old]
+    return sum(i["bytes"] for i in items), items
+
+
+def rotated_logs():
+    out = []
+    journal = path("/var/log/journal")
+    for folder, dirs, files in os.walk(path("/var/log")):
+        dirs[:] = [d for d in dirs if os.path.join(folder, d) != journal]
+        for name in files:
+            full = os.path.join(folder, name)
+            if ROTATED.search(name) and os.path.isfile(full) and not os.path.islink(full):
+                out.append(full)
+    return sorted(out)
+
+
+def logs():
+    m = re.search(r"take up ([\d.]+\s*[KMGT]?)", output("journalctl", "--disk-usage"))
+    # journalctl prints powers of 1024.
+    journal = size_of(m.group(1).replace(" ", "") + "iB") if m else 0
+    items = []
+    if journal > JOURNAL_KEEP:
+        items.append({"name": "System journal above 200 MB", "bytes": journal - JOURNAL_KEEP})
+    old = rotated_logs()
+    if old:
+        items.append({"name": f"{len(old)} rotated log files",
+                      "bytes": sum(os.path.getsize(f) for f in old if os.path.exists(f))})
+    return sum(i["bytes"] for i in items), items
+
+
+def disabled_snaps():
+    """(name, revision) of the old copies snapd keeps after an update."""
+    out = []
+    for line in output("snap", "list", "--all").splitlines()[1:]:
+        f = line.split()
+        if len(f) >= 6 and "disabled" in f[-1].split(",") and re.match(r"^x?\d+$", f[2]) \
+                and re.match(r"^[a-z0-9][a-z0-9_-]*$", f[0]):
+            out.append((f[0], f[2]))
+    return out
+
+
+def old_snaps():
+    items = []
+    for name, rev in disabled_snaps():
+        try:
+            size = os.path.getsize(path(f"/var/lib/snapd/snaps/{name}_{rev}.snap"))
+        except OSError:
+            size = 0
+        items.append({"name": f"{name} (revision {rev})", "bytes": size})
+    return sum(i["bytes"] for i in items), items
+
+
+def advice():
+    out = []
+    device = output("findmnt", "-no", "SOURCE", "/").strip()
+    vg = output("lvs", "--readonly", "--noheadings", "-o", "vg_name", device).strip() if device else ""
+    if vg:
+        free = output("vgs", "--readonly", "--noheadings", "--units", "b", "--nosuffix",
+                      "-o", "vg_free", vg).strip()
+        if free.isdigit() and int(free) > GIB:
+            out.append({"key": "unallocated", "bytes": int(free)})
+    swap = sum(size for _, size in swap_files())
+    if swap > max(4 * GIB, 2 * meminfo().get("MemTotal", 0)):
+        out.append({"key": "swap", "bytes": swap})
+    return out
+
+
+CLEANUPS = {"docker_leftovers": docker_leftovers, "packages": packages,
+            "logs": logs, "old_snaps": old_snaps}
+
+
+def scan():
+    d = drive()
+    d["categories"] = categories(d["used_bytes"])
+    cleanup = []
+    for action, estimate in CLEANUPS.items():
+        total, items = estimate()
+        cleanup.append({"id": action, "bytes": total, "items": items[:40]})
+    save("scan.json", {"schema": SCHEMA, "updated_at": now_iso(), "drive": d,
+                       "advice": advice(), "cleanup": cleanup})
+
+
+# --- run ----------------------------------------------------------------
+
+UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+MAX_REQUEST = 64  # bytes: an action name and nothing else
+KEEP_RESULTS = 100
+SETTLE = 1.0  # seconds: lets a request finish being written
+CLEAN_TIMEOUT = 1800
+APT = ("apt-get", "-y", "-o", "DPkg::Lock::Timeout=300")
+
+
+class Failed(Exception):
+    pass
+
+
+def step(*cmd):
+    """Runs one command of a cleanup; anything but success stops the action."""
+    env = dict(os.environ, DEBIAN_FRONTEND="noninteractive", LC_ALL="C")
+    r = run(*cmd, timeout=CLEAN_TIMEOUT, env=env)
+    if r is None:
+        raise Failed(f"{cmd[0]} is missing or timed out")
+    if r.returncode != 0:
+        tail = (r.stderr or r.stdout or "").strip()[-300:]
+        raise Failed(f"{cmd[0]} failed: {tail}" if tail else f"{cmd[0]} failed")
+
+
+def clean_docker():
+    step("docker", "builder", "prune", "-af")
+    step("docker", "image", "prune", "-f")
+
+
+def clean_packages():
+    step(*APT, "clean")
+    old = old_kernels()
+    if old:
+        step(*APT, "purge", *old)
+
+
+def clean_logs():
+    step("journalctl", "--rotate")
+    step("journalctl", "--vacuum-size=200M")
+    for f in rotated_logs():
+        try:
+            if not os.path.islink(f):
+                os.unlink(f)
+        except OSError:
+            pass
+
+
+def clean_snaps():
+    for name, rev in disabled_snaps():
+        step("snap", "remove", name, f"--revision={rev}")
+
+
+ACTIONS = {
+    "docker_leftovers": clean_docker,
+    "packages": clean_packages,
+    "logs": clean_logs,
+    "old_snaps": clean_snaps,
+    "scan": lambda: None,  # the scan itself runs after every batch
+}
+
+
+def free_bytes():
+    v = os.statvfs(path("/"))
+    return v.f_bavail * v.f_frsize
+
+
+def read_request(folder_fd, name):
+    """The action named by one request, or None when it is not acceptable.
+    Opening never follows a link, so a swapped-in symlink reads as refused."""
+    if not UUID.match(name):
+        return None
+    try:
+        st = os.stat(name, dir_fd=folder_fd, follow_symlinks=False)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_REQUEST:
+            return None
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder_fd)
+    except OSError:
+        return None
+    with os.fdopen(fd) as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            return None
+        try:
+            action = f.read(MAX_REQUEST + 1).strip()
+        except (OSError, UnicodeDecodeError):
+            return None
+    return action if action in ACTIONS else None
+
+
+def write_result(name, result):
+    results = os.path.join(STATE_DIR, "results")
+    os.makedirs(results, mode=0o755, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=results)
+    with os.fdopen(fd, "w") as f:
+        json.dump(result, f)
+    gid = group_id()
+    if gid is not None and os.geteuid() == 0:
+        os.chown(tmp, 0, gid)
+    os.chmod(tmp, 0o640)
+    os.replace(tmp, os.path.join(results, name + ".json"))
+    old = sorted(glob.glob(os.path.join(results, "*.json")), key=os.path.getmtime)
+    for f in old[:-KEEP_RESULTS]:
+        os.unlink(f)
+
+
+def discard(folder, folder_fd, name):
+    """Removes a request whatever it was; a leftover would start this again."""
+    full = os.path.join(folder, name)
+    try:
+        if os.path.isdir(full) and not os.path.islink(full):
+            shutil.rmtree(full, ignore_errors=True)
+        else:
+            os.unlink(name, dir_fd=folder_fd)
+    except OSError:
+        pass
+
+
+def clean():
+    folder = os.path.join(STATE_DIR, "requests")
+    try:
+        names = sorted(os.listdir(folder))
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        return
+    ran = False
+    if names:
+        time.sleep(SETTLE)
+    try:
+        for name in names:
+            action = read_request(fd, name)
+            discard(folder, fd, name)
+            if not UUID.match(name):
+                continue
+            result = {"id": name, "action": action, "freed_bytes": None, "detail": None}
+            if action is None:
+                result.update(status="failed", detail="request refused")
+            else:
+                before = free_bytes()
+                try:
+                    ACTIONS[action]()
+                    result.update(status="succeeded", freed_bytes=max(free_bytes() - before, 0))
+                except Failed as e:
+                    result.update(status="failed", detail=str(e))
+                ran = True
+            result["finished_at"] = now_iso()
+            write_result(name, result)
+    finally:
+        os.close(fd)
+    if ran:
+        scan()
+
+
+COMMANDS = {"report": report, "scan": scan, "run": clean}
+
+
+def main(argv):
+    if len(argv) != 2 or argv[1] not in COMMANDS:
+        sys.exit(f"usage: {argv[0]} {'|'.join(COMMANDS)}")
+    COMMANDS[argv[1]]()
+
+
+if __name__ == "__main__":
+    main(sys.argv)

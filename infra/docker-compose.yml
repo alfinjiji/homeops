@@ -55,9 +55,23 @@ services:
       DOCKER_ALLOW_LIST: ${DOCKER_ALLOW_LIST:-}
       DOCKER_HOST_NAME: ${DOCKER_HOST_NAME:-home-server}
       DOCKER_DISK_ALERT_BYTES: ${DOCKER_DISK_ALERT_BYTES:-0}
+      # Terminal over SSH; empty = off (see docs/runbooks/server-monitoring.md).
+      TERMINAL_SSH_HOST: ${TERMINAL_SSH_HOST:-}
+      TERMINAL_SSH_PORT: ${TERMINAL_SSH_PORT:-22}
     volumes:
       - receipts:/data/receipts
       - ${MEDIA_HOST_DIR:-media}:/data/media
+      # Server → System and Tasks: reports written by infra/host (optional; the
+      # folders are empty until install.sh has run).
+      - /var/lib/homeops:/host/homeops:ro
+      - /var/lib/homeops/requests:/host/homeops-requests
+    group_add:
+      # The host group that may read the reports (see infra/host/install.sh).
+      - "${HOMEOPS_GID:-7420}"
+    extra_hosts:
+      # Lets the terminal reach the server's own SSH service from the container
+      # (TERMINAL_SSH_HOST=host.docker.internal). Unused while that is empty.
+      - "host.docker.internal:host-gateway"
     depends_on:
       db:
         condition: service_healthy

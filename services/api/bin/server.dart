@@ -7,6 +7,7 @@ import '../lib/src/app.dart';
 import '../lib/src/auth_service.dart';
 import '../lib/src/config.dart';
 import '../lib/src/db.dart';
+import '../lib/src/host_alerts.dart';
 import '../lib/src/host_health.dart';
 import '../lib/src/usage.dart';
 import '../lib/src/docker_client.dart';
@@ -52,6 +53,11 @@ Future<void> main(List<String> args) async {
         );
 
   Future<void> tick() async {
+    try {
+      await runServerAlerts(db, config);
+    } catch (e, st) {
+      stderr.writeln('server alerts failed: $e\n$st');
+    }
     try {
       await runReminderTick(db, telegram: telegram, mailer: mailer);
     } catch (e, st) {

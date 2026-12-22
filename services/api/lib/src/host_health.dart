@@ -10,6 +10,7 @@ import 'db.dart';
 import 'errors.dart';
 import 'helpers.dart';
 import 'security.dart';
+import 'system.dart';
 
 const hostStaleAfter = Duration(seconds: 180);
 
@@ -47,7 +48,8 @@ class HostHealthHandler {
   final Db db;
   final Config config;
   final AuthService auth;
-  HostHealthHandler(this.db, this.config, this.auth);
+  final ProcessStore processes;
+  HostHealthHandler(this.db, this.config, this.auth, this.processes);
 
   /// POST /agent/samples — the host agent pushes one sample every few seconds.
   /// Authenticated by AGENT_TOKEN, not a user session.
@@ -74,6 +76,7 @@ class HostHealthHandler {
     if (disks != null && disks is! List) {
       throw ApiException.unprocessable('disks must be a list', {'disks': 'invalid'});
     }
+    processes.put(b['processes'], now);
     final rx = _int(b['net_rx_bytes']);
     final tx = _int(b['net_tx_bytes']);
     final status = b['host_status'] is Map ? _jsonMap(b['host_status']) : null;

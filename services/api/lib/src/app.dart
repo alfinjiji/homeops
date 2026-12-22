@@ -20,6 +20,8 @@ import 'security.dart';
 import 'usage.dart';
 import 'server_handler.dart';
 import 'storage.dart';
+import 'system.dart';
+import 'terminal.dart';
 
 const String apiVersion = '0.1.0';
 
@@ -39,8 +41,20 @@ class HomeOpsApp {
   final HostHealthHandler hostHealth;
   final UsageHandler usage;
   final StorageHandler storage;
+  final SystemHandler system;
+  final TerminalHandler terminal;
 
-  HomeOpsApp(this.config, this.db,
+  HomeOpsApp(Config config, Db db,
+      {DockerClient? dockerClient,
+      TailscaleClient? tailscale,
+      DfRunner? df,
+      TerminalBackend? terminalBackend,
+      TerminalLimits terminalLimits = const TerminalLimits()})
+      : this._(config, db, ProcessStore(), terminalBackend, terminalLimits,
+            dockerClient: dockerClient, tailscale: tailscale, df: df);
+
+  HomeOpsApp._(this.config, this.db, ProcessStore processes, TerminalBackend? terminalBackend,
+      TerminalLimits terminalLimits,
       {DockerClient? dockerClient, TailscaleClient? tailscale, DfRunner? df})
       : auth = AuthService(db, config),
         bills = BillsHandler(db, config, AuthService(db, config)),
@@ -56,7 +70,10 @@ class HomeOpsApp {
         devices = DevicesHandler(db, config, AuthService(db, config),
             tailscale ?? _tailscaleFromConfig(config)),
         media = MediaHandler(db, config, AuthService(db, config)),
-        hostHealth = HostHealthHandler(db, config, AuthService(db, config)),
+        hostHealth = HostHealthHandler(db, config, AuthService(db, config), processes),
+        system = SystemHandler(db, config, AuthService(db, config), processes),
+        terminal = TerminalHandler(db, config, AuthService(db, config),
+            backend: terminalBackend, limits: terminalLimits),
         usage = UsageHandler(db, AuthService(db, config)),
         storage = StorageHandler(db, config, AuthService(db, config), df: df);
 
@@ -73,6 +90,9 @@ class HomeOpsApp {
     try {
       final res = await _dispatch(req);
       return _secure(res);
+    } on HijackException {
+      // A WebSocket upgrade took over the connection: not an error.
+      rethrow;
     } on ApiException catch (e) {
       return _secure(problem(e));
     } on ServerException catch (e, st) {
@@ -172,6 +192,12 @@ class HomeOpsApp {
     // The host agent authenticates with its own token, not a user session.
     if (seg.length == 2 && seg[0] == 'agent' && seg[1] == 'samples' && m == 'POST') {
       return hostHealth.ingest(req);
+    }
+
+    // The terminal's WebSocket carries a single-use ticket instead of a header.
+    if (seg.length == 3 && seg[0] == 'server' && seg[1] == 'terminal' &&
+        seg[2] == 'socket' && m == 'GET') {
+      return terminal.socket(req);
     }
 
     // ---- everything below requires auth ----
@@ -324,6 +350,18 @@ class HomeOpsApp {
         }
         if (seg.length == 2 && seg[1] == 'health' && m == 'GET') {
           return hostHealth.health(req, user);
+        }
+        if (seg.length == 2 && seg[1] == 'system' && m == 'GET') {
+          return system.system(req, user);
+        }
+        if (seg.length == 2 && seg[1] == 'tasks' && m == 'GET') {
+          return system.tasks(req, user);
+        }
+        if (seg.length == 2 && seg[1] == 'cleanup' && m == 'POST') {
+          return system.cleanup(req, user);
+        }
+        if (seg.length == 3 && seg[1] == 'terminal' && seg[2] == 'tickets' && m == 'POST') {
+          return terminal.ticket(req, user);
         }
         break;
       case 'devices':
