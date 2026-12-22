@@ -33,6 +33,49 @@ memory, never command lines. They are kept in memory only.
 
 The drive scan runs at low priority. It can take a few minutes the first time.
 
+## Cleaning up (admins)
+
+**Server → System → Free up space** lists what can be removed and how much it
+frees. Tick what you want, press **Clean selected**, and confirm. Your files,
+app data and Docker volumes are never touched.
+
+| Cleanup | What runs | What it costs you |
+|---|---|---|
+| Docker leftovers | `docker builder prune -af`, `docker image prune -f` | The next rebuild is slower. Volumes and images in use stay. |
+| Package cache and old kernels | `apt-get clean`, then `apt-get purge` of old `linux-*` kernels that `apt-get -s autoremove` lists | The running kernel is never removed. |
+| System logs | `journalctl --rotate`, `journalctl --vacuum-size=200M`, rotated files in `/var/log` | Older log history is gone. |
+| Old snap versions | `snap remove <name> --revision=<n>` for disabled revisions | You cannot roll back to them, and their saved data copy goes too. |
+
+The app never sends a command. It asks by name; a root service on the server
+(`homeops-clean`) knows the fixed list above, refuses everything else, and
+removes every request it reads. The request folder is
+`/var/lib/homeops/requests` (writable by the `homeops-read` group, which cannot
+list or read it); answers appear in `results/`. A drive scan starts after each
+cleanup, so the numbers update within a minute or two.
+
+If a cleanup says "The server did not answer", run
+`sudo ./infra/host/install.sh` again and check
+`systemctl status homeops-clean.path homeops-clean.service` and
+`journalctl -u homeops-clean`.
+
+## Alerts
+
+Reminders (in the inbox and on Telegram or email, as for any reminder) open once
+per problem and close when it is gone:
+
+| Problem | When |
+|---|---|
+| System drive nearly full | 80% used, again at 90%; closes 2 points below |
+| A service or timer failed | A unit enters the failed state. Units already failed when monitoring starts stay quiet. |
+| Backup failed or overdue | The last run failed, or was more than 36 hours ago |
+| Drive health | A drive reports warning or failing (existing ones stay quiet at first) |
+| Hot | Above 85 °C for 5 minutes |
+| Memory | Above 92% used for 5 minutes |
+
+They need the health agent (`--profile health`) and the host scripts. Reminders
+go to every member, so they name the problem but never include log lines. Marking
+one done does not bring it back while the problem lasts.
+
 ## One-time space changes
 
 The app only explains these. Run them by hand, **after a backup**
