@@ -26,6 +26,11 @@ phone/PC does not need the Tailscale app. Only the HomeOps port is reachable.
    device (**Login → Pair with QR code**). The QR holds a single-use key and a
    10-minute pairing code; neither is stored on the device afterwards.
 
+Check the connection any time under **Server → Network** in the app: it shows
+whether the server is online on the tailnet, its Tailscale IP and name, when its
+key expires, and which paired devices are online (admins). See
+`server-monitoring.md`.
+
 The app tries the home address first (≈1 s) and only starts the tunnel when it
 does not answer, so nothing changes while you are home.
 

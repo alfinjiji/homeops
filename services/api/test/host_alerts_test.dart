@@ -26,6 +26,17 @@ void main() {
       expect(keys(const HostReadings(diskPct: 88.5), {'disk_crit'}), {'disk_crit', 'disk_warn'});
     });
 
+    test('remote access is raised after five minutes offline, and clears when back', () {
+      DateTime ago(int m) => now.subtract(Duration(minutes: m));
+      expect(keys(HostReadings(tailnetDownSince: ago(2))), isEmpty);
+      expect(keys(HostReadings(tailnetDownSince: ago(5))), {'tailscale'});
+      expect(keys(HostReadings(tailnetDownSince: ago(90))), {'tailscale'});
+      // Up again, or never set up (no sidecar): nothing to report.
+      expect(keys(const HostReadings(), {'tailscale'}), isEmpty);
+      // It was already down when monitoring began: recorded, not announced.
+      expect(evaluate(HostReadings(tailnetDownSince: ago(90)), const {}, now).single.baseline, isTrue);
+    });
+
     test('failed units, drives and the backup', () {
       final r = HostReadings(
         failedUnits: const ['web.service'],

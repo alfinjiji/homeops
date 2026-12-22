@@ -10,6 +10,7 @@ const diskWarnPct = 80.0, diskCritPct = 90.0, diskMargin = 2.0;
 const tempLimitC = 85.0, memoryLimitPct = 92.0, sustainedMargin = 3.0;
 const sustainedFor = Duration(minutes: 5);
 const backupOverdue = Duration(hours: 36);
+const tailnetDownFor = Duration(minutes: 5);
 
 /// One problem found on the server right now.
 class Finding {
@@ -29,6 +30,9 @@ class HostReadings {
   final List<String> failedUnits;
   final Map<String, Object?>? backup;
   final Map<String, String> driveHealth; // device → ok, warning, failing
+  /// When the server's Tailscale node went offline; null while it is up, when
+  /// it is not set up, or when the report is too old to trust.
+  final DateTime? tailnetDownSince;
   /// Lowest temperature and memory use over the last [sustainedFor], when
   /// samples cover all of it.
   final double? tempFloorC, memoryFloorPct;
@@ -38,6 +42,7 @@ class HostReadings {
     this.failedUnits = const [],
     this.backup,
     this.driveHealth = const {},
+    this.tailnetDownSince,
     this.tempFloorC,
     this.tempPeakC,
     this.memoryFloorPct,
@@ -85,6 +90,12 @@ List<Finding> evaluate(HostReadings r, Set<String> active, DateTime now) {
           baseline: true));
     }
   });
+  final down = r.tailnetDownSince;
+  if (down != null && now.difference(down) >= tailnetDownFor) {
+    out.add(const Finding('tailscale', 'Remote access is offline',
+        'The server is not reachable away from home. See Server → Network.',
+        baseline: true));
+  }
   bool held(String key, double? floor, double? peak, double limit) =>
       (floor != null && floor >= limit) ||
       (active.contains(key) && peak != null && peak >= limit - sustainedMargin);
@@ -120,13 +131,13 @@ Future<int> runServerAlerts(Db db, Config config, {DateTime? nowOverride}) async
   };
   final report = readReport(config.hostStateDir, 'system.json');
   final scan = readReport(config.hostStateDir, 'scan.json');
-  final findings = evaluate(await _readings(db, hostId, report, scan, now), active, now);
+  final findings = evaluate(await _readings(db, hostId, config.hostStateDir, report, scan, now), active, now);
   return _apply(db, household['id'].toString(), hostId, host['name'].toString(), findings,
       active, now);
 }
 
-Future<HostReadings> _readings(Db db, String hostId, Map<String, Object?>? report,
-    Map<String, Object?>? scan, DateTime now) async {
+Future<HostReadings> _readings(Db db, String hostId, String hostDir,
+    Map<String, Object?>? report, Map<String, Object?>? scan, DateTime now) async {
   final latest = await db.queryOne('''
     SELECT ts, disks, extra FROM host_samples
     WHERE host_id=@h::uuid AND resolution='raw' ORDER BY ts DESC LIMIT 1
@@ -170,8 +181,16 @@ Future<HostReadings> _readings(Db db, String hostId, Map<String, Object?>? repor
       first != null &&
       now.difference(first) >= sustainedFor - const Duration(seconds: 45);
 
+  // Trusted only while the host script is still writing it.
+  final tailnet = readReport(hostDir, 'tailnet.json');
+  final tailnetAt = asDateTime(tailnet?['updated_at']);
+  final tailnetDown = tailnetAt != null && now.difference(tailnetAt) < const Duration(minutes: 5)
+      ? asDateTime(tailnet?['offline_since'])
+      : null;
+
   return HostReadings(
     diskPct: diskPct,
+    tailnetDownSince: tailnetDown,
     failedUnits: [
       if (report != null && report['services'] is List)
         for (final s in report['services'] as List)

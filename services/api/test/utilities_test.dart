@@ -227,6 +227,82 @@ homeops /mnt/homeops/pool fuse.mergerfs rw 0 0
           isEmpty);
     });
 
+    test('due soon is one row per bill, with overdue folded in', () async {
+      Future<String> bill(String name) async {
+        final r = await call('POST', '/bills', body: {
+          'name': name, 'anchor_day': 15, 'interval_months': 1,
+          'expected_amount_cents': 10000,
+        });
+        expect(r.$1, 201, reason: r.$2.toString());
+        return r.$2['id'] as String;
+      }
+
+      final today = DateTime.now().toUtc();
+      final d0 = DateTime.utc(today.year, today.month, today.day);
+      DateTime off(int days) => d0.add(Duration(days: days));
+      Future<void> occ(String id, int days, {int? paid, String status = 'upcoming'}) =>
+          db.query('''
+            INSERT INTO bill_occurrences(bill_id, due_date, expected_amount_cents,
+                                         paid_amount_cents, paid_at, status)
+            VALUES (@b, @d, 10000, @p, @pa, @s)
+          ''', {'b': id, 'd': off(days), 'p': paid, 'pa': paid == null ? null : d0, 's': status});
+
+      // Waste: five future months and nothing else, the case in the bug report.
+      final waste = await bill('Waste');
+      // Water: one overdue, one part-paid overdue, then the future.
+      final water = await bill('Water');
+      // Gas: overdue and nothing ahead. Due today is not overdue.
+      final gas = await bill('Gas');
+      final today0 = await bill('Today');
+      for (final id in [waste, water, gas, today0]) {
+        await db.query('DELETE FROM bill_occurrences WHERE bill_id=@b', {'b': id});
+      }
+      for (final d in [10, 40, 70, 100, 130]) {
+        await occ(waste, d);
+      }
+      await occ(water, -40);
+      await occ(water, -10, paid: 3000, status: 'partial');
+      for (final d in [20, 50]) {
+        await occ(water, d);
+      }
+      await occ(gas, -5);
+      await occ(today0, 0);
+
+      final dash = await call('GET', '/dashboard');
+      final due = {
+        for (final r in dash.$2['bills_due'] as List) (r as Map)['bill_name']: r
+      };
+      // Other tests leave bills behind; only these four are ours.
+      expect(due.keys, containsAll(['Waste', 'Water', 'Gas', 'Today']));
+
+      final w = due['Waste'] as Map;
+      expect(w['next_due'], day(off(10)));
+      expect(w['next_cents'], 10000);
+      expect(w['overdue_count'], 0);
+      expect(w['overdue_cents'], 0);
+
+      final wa = due['Water'] as Map;
+      expect(wa['next_due'], day(off(20)));
+      expect(wa['overdue_count'], 2);
+      expect(wa['overdue_since'], day(off(-40)));
+      expect(wa['overdue_cents'], 10000 + 7000);
+
+      final g = due['Gas'] as Map;
+      expect(g['next_due'], isNull);
+      expect(g['overdue_cents'], 10000);
+
+      final t = due['Today'] as Map;
+      expect(t['next_due'], day(d0));
+      expect(t['overdue_count'], 0);
+
+      // Overdue bills come first.
+      final names = [
+        for (final r in dash.$2['bills_due'] as List) (r as Map)['bill_name']
+      ].where(const {'Waste', 'Water', 'Gas', 'Today'}.contains).toList();
+      expect(names.take(2).toSet(), {'Water', 'Gas'});
+      expect(names.indexOf('Today') < names.indexOf('Waste'), isTrue);
+    });
+
     test('a bill added late reminds once, in readable money', () async {
       await db.query('DELETE FROM reminders');
       final today = DateTime.now().toUtc();
