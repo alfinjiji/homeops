@@ -220,6 +220,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Server'));
     await tester.pumpAndSettle();
+    // The tabs scroll on a phone: bring this one into view first.
+    await tester.ensureVisible(find.text('Services'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Services'));
     await tester.pumpAndSettle();
     expect(find.text('web'), findsOneWidget);

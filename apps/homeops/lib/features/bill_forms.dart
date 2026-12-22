@@ -287,6 +287,7 @@ class _PaymentSheetState extends State<PaymentSheet> {
   DateTime _date = DateTime.now();
   String _method = 'UPI';
   PickedBillFile? _file;
+  bool _carry = true;
   bool _busy = false;
   String? _error;
 
@@ -300,6 +301,24 @@ class _PaymentSheetState extends State<PaymentSheet> {
     _amount = TextEditingController(
       text: widget.occurrence == null || cents == null ? '' : (cents / 100).toStringAsFixed(2),
     );
+  }
+
+  /// What is still owed on this due, when it is known.
+  int? get _owedCents {
+    final o = widget.occurrence;
+    final expected = o?.expectedCents ?? widget.expectedCents;
+    if (o == null || expected == null) return null;
+    final left = expected - (o.paidCents ?? 0);
+    return left > 0 ? left : 0;
+  }
+
+  /// How much of the typed amount is more than this due needs.
+  int get _extraCents {
+    final owed = _owedCents;
+    final amount = double.tryParse(_amount.text.trim());
+    if (owed == null || amount == null) return 0;
+    final extra = (amount * 100).round() - owed;
+    return extra > 0 ? extra : 0;
   }
 
   @override
@@ -332,6 +351,7 @@ class _PaymentSheetState extends State<PaymentSheet> {
       'payment_method': _method,
       if (units != null) 'units': units,
       if (_ref.text.trim().isNotEmpty) 'reference': _ref.text.trim(),
+      if (_extraCents > 0 && _carry) 'carry_forward': true,
     };
     final String occurrenceId;
     try {
@@ -377,7 +397,16 @@ class _PaymentSheetState extends State<PaymentSheet> {
           controller: _amount,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           decoration: InputDecoration(labelText: 'Amount paid (${widget.currency})'),
+          onChanged: (_) => setState(() {}),
         ),
+        if (_extraCents > 0) ...[
+          const SizedBox(height: 10),
+          _ExtraWarning(
+            extra: formatMoney(_extraCents, widget.currency),
+            carry: _carry,
+            onChanged: (v) => setState(() => _carry = v),
+          ),
+        ],
         const SizedBox(height: 14),
         PickerField(
           label: 'Paid date',
@@ -450,6 +479,59 @@ class _PaymentSheetState extends State<PaymentSheet> {
           ],
         ),
       ],
+    );
+  }
+}
+
+/// Shown when more is entered than the due needs: says where the extra goes.
+class _ExtraWarning extends StatelessWidget {
+  final String extra;
+  final bool carry;
+  final ValueChanged<bool> onChanged;
+  const _ExtraWarning({required this.extra, required this.carry, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    final color = context.colors.warning;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 4, 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(kControlRadius),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.warning_amber_outlined, size: 20, color: color),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  carry
+                      ? '$extra is more than this due. The extra is paid towards the next due, '
+                          'which will show it as already paid.'
+                      : '$extra is more than this due. It stays on this payment and the next due is unchanged.',
+                ),
+              ),
+            ],
+          ),
+          // Its own Material, so the tile's ink is not hidden by the tint above.
+          Material(
+            type: MaterialType.transparency,
+            child: CheckboxListTile(
+            value: carry,
+            onChanged: (v) => onChanged(v ?? true),
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: const Text('Apply the extra to the next due'),
+            subtitle: const Text('Untick for a bill that varies, such as electricity.'),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

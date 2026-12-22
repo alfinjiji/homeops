@@ -73,6 +73,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         isEmpty: (d) =>
             d.counts.values.every((c) => c == 0) &&
             d.upcomingBills.isEmpty &&
+            d.billsDue.isEmpty &&
             d.recentPayments.isEmpty &&
             d.billsOverview.isEmpty,
         empty: EmptyState(
@@ -96,25 +97,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
         : now.hour < 17
         ? 'afternoon'
         : 'evening';
-    final overdue = d.upcomingBills.where((o) => o.isOverdue).toList();
-    final upcoming = d.upcomingBills.where((o) => !o.isOverdue).toList();
+    // One row per bill; what is overdue is folded into that row.
+    final dueBills = d.billsDue;
+    final anyOverdue = dueBills.any((b) => b.hasOverdue);
     final expired = d.count('expired_items');
     final expiring = d.count('expiring_soon');
     final low = d.count('low_stock_items');
     final reminders = d.count('open_reminders');
 
     final attention = <Widget>[
-      for (final o in overdue)
-        _row(
-          icon: Icons.receipt_long_outlined,
-          color: colors.danger,
-          title: o.billName ?? 'Bill',
-          subtitle:
-              'Due ${formatDate(o.dueDate)} · ${dueLabel(o.dueDate, today)}',
-          amount: formatMoney(o.expectedCents, o.currency ?? 'INR'),
-          amountColor: colors.danger,
-          onTap: () => widget.onOpenBill(o.billId),
-        ),
       if (expired + expiring > 0)
         _row(
           icon: Icons.schedule_outlined,
@@ -172,6 +163,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
     ];
 
+    final dueSection = <Widget>[
+      if (dueBills.isNotEmpty) ...[
+        const SectionLabel('Due soon'),
+        GroupCard(
+          children: [for (final b in dueBills) _dueRow(b, today, colors)],
+        ),
+      ],
+    ];
+
     return PageList(
       children: [
         PageHeader(
@@ -192,38 +192,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
             );
           },
         ),
-        const SectionLabel('Needs attention'),
-        GroupCard(
-          children: attention.isEmpty
-              ? [
-                  ListTile(
-                    leading: IconBadge(
-                      Icons.check_circle_outline,
-                      color: colors.success,
-                    ),
-                    title: const Text('All clear'),
-                    subtitle: const Text('Nothing is overdue or running low.'),
-                  ),
-                ]
-              : attention,
-        ),
-        if (upcoming.isNotEmpty) ...[
-          const SectionLabel('Due soon'),
+        // Overdue money comes first: with something overdue, Due soon leads.
+        if (anyOverdue) ...dueSection,
+        // Overdue bills live in "Due soon", so with nothing else to flag this
+        // card is left out rather than claim that nothing is overdue.
+        if (attention.isNotEmpty || !anyOverdue) ...[
+          const SectionLabel('Needs attention'),
           GroupCard(
-            children: [
-              for (final o in upcoming)
-                _row(
-                  icon: Icons.event_outlined,
-                  color: colors.info,
-                  title: o.billName ?? 'Bill',
-                  subtitle:
-                      'Due ${formatDate(o.dueDate)} · ${dueLabel(o.dueDate, today)}',
-                  amount: formatMoney(o.expectedCents, o.currency ?? 'INR'),
-                  onTap: () => widget.onOpenBill(o.billId),
-                ),
-            ],
+            children: attention.isEmpty
+                ? [
+                    ListTile(
+                      leading: IconBadge(
+                        Icons.check_circle_outline,
+                        color: colors.success,
+                      ),
+                      title: const Text('All clear'),
+                      subtitle: const Text('Nothing is overdue or running low.'),
+                    ),
+                  ]
+                : attention,
           ),
         ],
+        if (!anyOverdue) ...dueSection,
         SectionLabel(
           'Bills last paid',
           trailing: TextButton(
@@ -308,6 +298,51 @@ class _DashboardScreenState extends State<DashboardScreen> {
           },
         ),
       ],
+    );
+  }
+
+  Widget _dueRow(BillDue b, DateTime today, AppColors colors) {
+    String money(int? c) => formatMoney(c, b.currency);
+    final next = b.nextDue;
+    final lines = <Widget>[
+      Text(next != null
+          ? 'Due ${formatDate(next)} · ${dueLabel(next, today)}'
+          : 'Overdue since ${formatDate(b.overdueSince)} · ${dueLabel(b.overdueSince!, today)}'),
+      if (b.nextCarriedCents > 0)
+        Text(
+          '${money(b.nextCarriedCents)} of this was already paid in advance',
+          style: TextStyle(color: colors.warning),
+        ),
+      if (b.hasOverdue && next != null)
+        Text(
+          [
+            'Includes ${money(b.overdueCents)} overdue',
+            if (b.overdueCount > 1) '${b.overdueCount} payments',
+            'since ${formatDate(b.overdueSince)}',
+          ].join(' · '),
+          style: TextStyle(color: colors.danger),
+        ),
+    ];
+    return ListTile(
+      leading: IconBadge(
+        b.hasOverdue ? Icons.event_busy_outlined : Icons.event_outlined,
+        color: b.hasOverdue ? colors.danger : colors.info,
+      ),
+      title: Text(b.name),
+      subtitle: lines.length == 1
+          ? lines.first
+          : Column(crossAxisAlignment: CrossAxisAlignment.start, children: lines),
+      trailing: b.totalCents == null
+          ? const Icon(Icons.chevron_right)
+          : Text(
+              money(b.totalCents),
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: b.hasOverdue ? colors.danger : null,
+              ),
+            ),
+      onTap: () => widget.onOpenBill(b.billId),
     );
   }
 
