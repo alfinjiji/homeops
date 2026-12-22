@@ -814,6 +814,12 @@ class ApiClient {
     }
   }
 
+  /// Asks the server to run these cleanups (names from [CleanupOption.id], or
+  /// `scan`). Answers 409 when one is already running.
+  Future<void> startCleanup(List<String> actions) async {
+    await _request('POST', '/server/cleanup', body: {'actions': actions, 'confirm': true});
+  }
+
   Future<TasksInfo> getTasks() async {
     try {
       return TasksInfo.fromJson(await _request('GET', '/server/tasks'));

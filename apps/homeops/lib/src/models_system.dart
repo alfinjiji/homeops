@@ -92,9 +92,9 @@ class CleanupJob {
   final String id, action, status; // requested, succeeded, failed
   final String? detail, actor;
   final int? freedBytes;
-  final DateTime? createdAt;
+  final DateTime? createdAt, finishedAt;
   const CleanupJob(this.id, this.action, this.status,
-      {this.detail, this.actor, this.freedBytes, this.createdAt});
+      {this.detail, this.actor, this.freedBytes, this.createdAt, this.finishedAt});
   bool get running => status == 'requested';
   factory CleanupJob.fromJson(Map<String, dynamic> j) => CleanupJob(
         _str(j['id']),
@@ -104,6 +104,7 @@ class CleanupJob {
         actor: _optStr(j['actor']),
         freedBytes: _optInt(j['freed_bytes']),
         createdAt: parseDateTime(j['created_at']),
+        finishedAt: parseDateTime(j['finished_at']),
       );
 }
 

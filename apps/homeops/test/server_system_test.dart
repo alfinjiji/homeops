@@ -70,6 +70,15 @@ class FakeSystemApi extends ApiClient {
     ProcessInfo(2, 'builder', 'root', 30, 100),
   ]);
 
+  final started = <List<String>>[];
+  Object? startError;
+
+  @override
+  Future<void> startCleanup(List<String> actions) async {
+    started.add(actions);
+    if (startError != null) throw startError!;
+  }
+
   @override
   Future<SystemInfo> getSystem() async => system;
 
@@ -89,7 +98,7 @@ class FakeSystemApi extends ApiClient {
 }
 
 Future<void> _show(WidgetTester tester, Widget view,
-    {double width = 390, Brightness brightness = Brightness.light}) async {
+    {double width = 390, Brightness brightness = Brightness.light, bool settle = true}) async {
   tester.view.physicalSize = Size(width, 2400);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -97,7 +106,8 @@ Future<void> _show(WidgetTester tester, Widget view,
     theme: buildHomeOpsTheme(brightness),
     home: Scaffold(body: view),
   ));
-  await tester.pumpAndSettle();
+  // A spinner never settles.
+  settle ? await tester.pumpAndSettle() : await tester.pump(const Duration(milliseconds: 300));
 }
 
 Future<void> _tap(WidgetTester tester, Finder f) async {
@@ -209,5 +219,93 @@ void main() {
     expect(find.text('Tasks'), findsOneWidget);
     await _tap(tester, find.text('40% used'));
     expect(find.text('This server'), findsOneWidget);
+  });
+
+  group('cleanup', () {
+    testWidgets('defaults, confirm, then the request', (tester) async {
+      final api = FakeSystemApi();
+      await _show(tester, SystemView(api: api));
+      // Docker leftovers and logs are ticked; the old-snaps option has nothing.
+      expect(find.text('Clean selected · 2.5 GB'), findsOneWidget);
+      expect(tester.widgetList<Checkbox>(find.byType(Checkbox)).map((c) => c.value), [true, true]);
+
+      await _tap(tester, find.text('Clean selected · 2.5 GB'));
+      expect(find.text('Clean up the system drive?'), findsOneWidget);
+      expect(find.text('The next server rebuild is slower.'), findsNWidgets(2));
+      expect(find.textContaining('Docker volumes are not touched'), findsOneWidget);
+      await _tap(tester, find.text('Cancel'));
+      expect(api.started, isEmpty);
+
+      await _tap(tester, find.text('Clean selected · 2.5 GB'));
+      await _tap(tester, find.text('Clean · 2.5 GB'));
+      expect(api.started, [
+        ['docker_leftovers', 'logs']
+      ]);
+    });
+
+    testWidgets('unticking changes the total, and nothing selected disables', (tester) async {
+      final api = FakeSystemApi();
+      await _show(tester, SystemView(api: api));
+      await _tap(tester, find.byType(Checkbox).first);
+      expect(find.text('Clean selected · 512 MB'), findsOneWidget);
+      await _tap(tester, find.byType(Checkbox).last);
+      final button = find.widgetWithText(FilledButton, 'Nothing selected');
+      expect(tester.widget<FilledButton>(button).onPressed, isNull);
+    });
+
+    testWidgets('members see sizes but no controls', (tester) async {
+      await _show(tester, SystemView(api: FakeSystemApi(role: 'member')));
+      expect(find.byType(Checkbox), findsNothing);
+      expect(find.text('Only an admin can clean up.'), findsOneWidget);
+      expect(find.text('Scan now'), findsNothing);
+    });
+
+    testWidgets('a running cleanup shows progress and locks the buttons', (tester) async {
+      final api = FakeSystemApi()
+        ..system = _info(jobs: const [CleanupJob('j1', 'logs', 'requested')]);
+      await _show(tester, SystemView(api: api), settle: false);
+      expect(find.text('Cleaning…'), findsNWidgets(2)); // the row and the button
+      expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Cleaning…')).onPressed, isNull);
+      await tester.pumpWidget(const SizedBox()); // stop its refresh timer
+    });
+
+    testWidgets('a result is shown, a failure can be retried', (tester) async {
+      final api = FakeSystemApi()
+        ..system = _info(jobs: [
+          CleanupJob('j1', 'docker_leftovers', 'succeeded',
+              freedBytes: _gb, finishedAt: DateTime.now().subtract(const Duration(minutes: 1))),
+          const CleanupJob('j2', 'logs', 'failed', detail: 'journalctl failed'),
+        ]);
+      await _show(tester, SystemView(api: api));
+      expect(find.text('Freed 1.0 GB'), findsOneWidget);
+      expect(find.text('journalctl failed'), findsOneWidget);
+      await _tap(tester, find.text('Retry'));
+      expect(api.started, [
+        ['logs']
+      ]);
+    });
+
+    testWidgets('history lists what was done and by whom', (tester) async {
+      final api = FakeSystemApi()
+        ..system = _info(jobs: [
+          CleanupJob('j1', 'logs', 'succeeded',
+              actor: 'Sam', freedBytes: _gb ~/ 2, createdAt: DateTime(2026, 12, 18),
+              finishedAt: DateTime(2026, 12, 18)),
+        ]);
+      await _show(tester, SystemView(api: api));
+      await _tap(tester, find.text('History'));
+      expect(find.text('18 Dec 2026 · Sam · freed 512 MB'), findsOneWidget);
+    });
+
+    testWidgets('scan now, and a refusal from the server is explained', (tester) async {
+      final api = FakeSystemApi()
+        ..startError = const ApiException(409, 'conflict', 'That cleanup is already running');
+      await _show(tester, SystemView(api: api));
+      await _tap(tester, find.text('Scan now'));
+      expect(api.started, [
+        ['scan']
+      ]);
+      expect(find.text('That cleanup is already running'), findsOneWidget);
+    });
   });
 }

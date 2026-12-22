@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../src/api_client.dart';
@@ -70,20 +72,173 @@ class SystemView extends StatelessWidget {
           return const ScriptsMissing(
               'Specs, the drive breakdown and cleanup need a small script on the server.');
         }
-        return _System(info, live);
+        return _System(api, info, live);
       },
     );
   }
 }
 
-class _System extends StatelessWidget {
+class _System extends StatefulWidget {
+  final ApiClient api;
   final SystemInfo info;
   final LiveState live;
-  const _System(this.info, this.live);
+  const _System(this.api, this.info, this.live);
+
+  @override
+  State<_System> createState() => _SystemState();
+}
+
+class _SystemState extends State<_System> {
+  /// Boxes the admin has ticked or cleared; the rest follow the defaults.
+  final _chosen = <String, bool>{};
+  bool _starting = false;
+  Timer? _poll;
+
+  SystemInfo get info => widget.info;
+  LiveState get live => widget.live;
+  bool get _admin => widget.api.userRole == 'admin';
+
+  bool _running(String action) => info.jobs.any((j) => j.running && j.action == action);
+  CleanupJob? _latest(String action) {
+    for (final j in info.jobs) {
+      if (j.action == action) return j;
+    }
+    return null;
+  }
+
+  bool _selected(CleanupOption c) =>
+      c.bytes > 0 && !_running(c.id) && (_chosen[c.id] ?? c.id != 'old_snaps');
+
+  List<CleanupOption> get _picked => [for (final c in info.cleanup) if (_selected(c)) c];
+
+  @override
+  void initState() {
+    super.initState();
+    _syncPolling();
+  }
+
+  @override
+  void didUpdateWidget(_System old) {
+    super.didUpdateWidget(old);
+    _syncPolling();
+  }
+
+  /// While something runs, look again every few seconds instead of every 15.
+  void _syncPolling() {
+    final running = info.jobs.any((j) => j.running);
+    if (running && _poll == null) {
+      _poll = Timer.periodic(const Duration(seconds: 3), (_) => live.refresh());
+    } else if (!running) {
+      _poll?.cancel();
+      _poll = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _start(List<String> actions) async {
+    setState(() => _starting = true);
+    try {
+      await widget.api.startCleanup(actions);
+      await live.refresh();
+    } catch (e) {
+      if (mounted) showSnack(context, friendlyError(e));
+    } finally {
+      if (mounted) setState(() => _starting = false);
+    }
+  }
+
+  Future<void> _confirm() async {
+    final picked = _picked;
+    final total = picked.fold<int>(0, (a, c) => a + c.bytes);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Clean up the system drive?'),
+        content: DialogBody(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final c in picked) ...[
+                  Text('${cleanupText[c.id]?.$1 ?? c.id} · ${formatBytes(c.bytes)}',
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                  Text(cleanupText[c.id]?.$2 ?? '', style: context.caption),
+                  const SizedBox(height: 10),
+                ],
+                Text('Your files, app data and Docker volumes are not touched.',
+                    style: context.caption),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text('Clean · ${formatBytes(total)}')),
+        ],
+      ),
+    );
+    if (ok == true && mounted) await _start([for (final c in picked) c.id]);
+  }
+
+  void _history() {
+    final jobs = info.jobs.where((j) => !j.running).toList();
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Cleanup history'),
+        content: DialogBody(
+          child: jobs.isEmpty
+              ? const Text('Nothing has been cleaned yet.')
+              : SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (final j in jobs)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(cleanupText[j.action]?.$1 ?? j.action,
+                                  style: const TextStyle(fontWeight: FontWeight.w600)),
+                              Text(
+                                [
+                                  if (j.createdAt != null) formatDate(j.createdAt),
+                                  if (j.actor != null) j.actor!,
+                                  j.status == 'succeeded'
+                                      ? 'freed ${formatBytes(j.freedBytes ?? 0)}'
+                                      : 'failed${j.detail == null ? '' : ': ${j.detail}'}',
+                                ].join(' · '),
+                                style: context.caption,
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+        ),
+        actions: [
+          FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
+    final scanning = _running('scan');
+    final busy = _starting || info.jobs.any((j) => j.running);
     final drive = info.drive;
     final stale = isStale(info.updatedAt) || live.error != null;
     final driveColumn = [
@@ -99,7 +254,33 @@ class _System extends StatelessWidget {
         _DriveCard(drive),
       if (info.cleanup.isNotEmpty) ...[
         const SectionLabel('Free up space'),
-        GroupCard(children: [for (final c in info.cleanup) _CleanupRow(c)]),
+        Card(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final c in info.cleanup) ...[
+                _CleanupRow(
+                  c,
+                  admin: _admin,
+                  checked: _selected(c),
+                  onChecked: busy ? null : (v) => setState(() => _chosen[c.id] = v),
+                  running: _running(c.id),
+                  latest: _latest(c.id),
+                  onRetry: busy ? null : () => _start([c.id]),
+                ),
+                const Divider(),
+              ],
+              _CleanupFooter(
+                admin: _admin,
+                last: info.jobs.where((j) => j.status == 'succeeded').firstOrNull,
+                picked: _picked.fold<int>(0, (a, c) => a + c.bytes),
+                busy: busy,
+                onClean: _picked.isEmpty || busy ? null : _confirm,
+                onHistory: _history,
+              ),
+            ],
+          ),
+        ),
       ],
     ];
     final aboutColumn = [
@@ -128,6 +309,12 @@ class _System extends StatelessWidget {
         ].join(' · '),
         actions: [
           if (stale) StatusPill(label: 'Stale', color: context.colors.warning),
+          if (_admin)
+            OutlinedButton.icon(
+              onPressed: busy ? null : () => _start(['scan']),
+              icon: scanning ? const BusyIndicator() : const Icon(Icons.search, size: 18),
+              label: Text(scanning ? 'Scanning…' : 'Scan now'),
+            ),
           IconButton.outlined(
             onPressed: live.refresh,
             tooltip: 'Refresh',
@@ -235,17 +422,58 @@ class _DriveCard extends StatelessWidget {
 
 class _CleanupRow extends StatelessWidget {
   final CleanupOption option;
-  const _CleanupRow(this.option);
+  final bool admin, checked, running;
+  final ValueChanged<bool>? onChecked;
+  final CleanupJob? latest;
+  final VoidCallback? onRetry;
+  const _CleanupRow(
+    this.option, {
+    required this.admin,
+    required this.checked,
+    required this.running,
+    required this.onChecked,
+    required this.latest,
+    required this.onRetry,
+  });
 
   @override
   Widget build(BuildContext context) {
     final (name, note) = cleanupText[option.id] ?? (option.id, '');
+    final job = latest;
+    final failed = job != null && job.status == 'failed';
+    // A result stays for ten minutes, until the next scan has taken over.
+    final freed = job != null &&
+        job.status == 'succeeded' &&
+        job.finishedAt != null &&
+        DateTime.now().difference(job.finishedAt!) < const Duration(minutes: 10);
     return ExpansionTile(
       shape: const Border(),
       collapsedShape: const Border(),
+      leading: !admin
+          ? null
+          : running
+              ? const SizedBox(width: 48, height: 48, child: Center(child: BusyIndicator()))
+              : Checkbox(
+                  value: checked,
+                  semanticLabel: 'Select $name',
+                  onChanged: option.bytes > 0 && onChecked != null
+                      ? (v) => onChecked!(v ?? false)
+                      : null,
+                ),
       title: Text(name),
-      subtitle: Text(note, style: context.caption),
-      trailing: Text(formatBytes(option.bytes), style: context.caption),
+      subtitle: failed
+          ? Text(job.detail ?? 'The cleanup failed.',
+              style: TextStyle(fontSize: 13, color: context.colors.danger))
+          : Text(note, style: context.caption),
+      trailing: running
+          ? Text('Cleaning…', style: context.caption)
+          : failed && onRetry != null && admin
+              ? TextButton(onPressed: onRetry, child: const Text('Retry'))
+              : freed
+                  ? StatusPill(
+                      label: 'Freed ${formatBytes(job.freedBytes ?? 0)}',
+                      color: context.colors.success)
+                  : Text(formatBytes(option.bytes), style: context.caption),
       childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
       expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -253,6 +481,66 @@ class _CleanupRow extends StatelessWidget {
         for (final i in option.items)
           Text('${i.name} · ${formatBytes(i.bytes)}', style: context.caption),
       ],
+    );
+  }
+}
+
+class _CleanupFooter extends StatelessWidget {
+  final bool admin, busy;
+  final CleanupJob? last;
+  final int picked;
+  final VoidCallback? onClean;
+  final VoidCallback onHistory;
+  const _CleanupFooter({
+    required this.admin,
+    required this.busy,
+    required this.last,
+    required this.picked,
+    required this.onClean,
+    required this.onHistory,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (!admin) {
+      return Padding(
+        padding: const EdgeInsets.all(16),
+        child: Text('Only an admin can clean up.', style: context.caption),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 8,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  last?.finishedAt == null
+                      ? 'No cleanup yet'
+                      : 'Last cleanup ${agoLabel(last!.finishedAt!, DateTime.now())} · freed ${formatBytes(last!.freedBytes ?? 0)}',
+                  style: context.caption,
+                ),
+              ),
+              TextButton(onPressed: onHistory, child: const Text('History')),
+            ],
+          ),
+          FilledButton.icon(
+            onPressed: onClean,
+            icon: busy ? const BusyIndicator() : const Icon(Icons.cleaning_services_outlined, size: 18),
+            label: Text(busy
+                ? 'Cleaning…'
+                : picked > 0
+                    ? 'Clean selected · ${formatBytes(picked)}'
+                    : 'Nothing selected'),
+          ),
+        ],
+      ),
     );
   }
 }
