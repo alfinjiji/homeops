@@ -76,6 +76,40 @@ They need the health agent (`--profile health`) and the host scripts. Reminders
 go to every member, so they name the problem but never include log lines. Marking
 one done does not bring it back while the problem lasts.
 
+## Terminal (admins)
+
+**Server → Tasks → Terminal** opens a shell on the server from the app. The app
+asks the HomeOps API, which signs in to the server's SSH service with the
+username and password you type each time. Nothing is saved; keystrokes and the
+password are never logged. Only the open and close of a session are recorded in
+the audit trail (with the username, not the password).
+
+Turn it on:
+
+1. In `infra/.env` set `TERMINAL_SSH_HOST=host.docker.internal` (and
+   `TERMINAL_SSH_PORT` if sshd is not on 22), then `docker compose up -d`.
+2. sshd must accept **password** login from the Docker network. Check with
+   `sudo sshd -T | grep -i passwordauthentication`. If your setup allows only
+   keys, either allow passwords for this machine's Docker network in
+   `sshd_config` (a `Match Address 172.16.0.0/12` block) or leave the terminal off.
+3. The first connection pins the server's SSH key in the database. If the key
+   changes on purpose (reinstalled server), clear the pin:
+   `docker compose exec db psql -U homeops -c "DELETE FROM terminal_host_keys"`
+   (adjust the user and database to your `.env`).
+
+Turn it off: set `TERMINAL_SSH_HOST=` (empty) and run `docker compose up -d`.
+
+Good to know:
+
+- Use the Tailscale or https address away from home. On a plain `http://`
+  address the app warns you, because the password would cross the network
+  unencrypted.
+- A session closes after 10 minutes without input, or after an hour. Run long
+  jobs in `tmux` or `screen` so they survive a closed session.
+- Five wrong logins in a short time lock the terminal for a few minutes.
+- Only admins can use it, and a session ends within a minute of losing admin
+  access.
+
 ## One-time space changes
 
 The app only explains these. Run them by hand, **after a backup**
