@@ -1,0 +1,14 @@
+[Unit]
+Description=HomeOps cleanup (the fixed actions an admin asked for in the app)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/homeops/homeops-upkeep run
+TimeoutStartSec=3600
+Nice=10
+IOSchedulingClass=idle
+# It has to change the system (packages, logs, Docker), so the system is not
+# read-only here. Home folders stay out of reach, and so does gaining rights.
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true

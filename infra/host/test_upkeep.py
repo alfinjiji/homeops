@@ -212,5 +212,131 @@ class ScanTest(Tree):
             self.assertEqual([a["key"] for a in upkeep.advice()], ["unallocated", "swap"])
 
 
+class RunnerTest(Tree):
+    ID = "0b1f6a3e-0000-4000-8000-000000000001"
+
+    def setUp(self):
+        super().setUp()
+        self.requests = os.path.join(self.state, "requests")
+        os.makedirs(self.requests)
+        self.calls = []
+        self.scans = 0
+
+        def fake_run(*cmd, timeout=30, env=None):
+            self.calls.append(list(cmd))
+            if cmd[:2] == ("apt-get", "-s"):
+                return Done("Remv linux-image-1.2.3-4-generic [1]\n"
+                            f"Remv linux-image-{upkeep.running_kernel()}-generic [1]\n")
+            if cmd[0] == "snap" and cmd[1] == "list":
+                return Done("Name Version Rev Tracking Publisher Notes\n"
+                            "tool 1.0 7 latest acme disabled\n")
+            return Done(self.outputs.get(cmd[0], ""), self.codes.get(cmd[0], 0))
+
+        self.outputs, self.codes = {}, {}
+        for patch in (mock.patch.object(upkeep, "run", fake_run),
+                      mock.patch.object(upkeep, "scan", lambda: setattr(self, "scans", self.scans + 1)),
+                      mock.patch.object(upkeep, "free_bytes", side_effect=[100, 350, 350, 350])):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def ask(self, text, name=None):
+        with open(os.path.join(self.requests, name or self.ID), "w") as f:
+            f.write(text)
+
+    def result(self, name=None):
+        with open(os.path.join(self.state, "results", (name or self.ID) + ".json")) as f:
+            return json.load(f)
+
+    def leftovers(self):
+        return os.listdir(self.requests)
+
+    def test_each_action_runs_its_exact_commands(self):
+        expected = {
+            "docker_leftovers": [["docker", "builder", "prune", "-af"],
+                                 ["docker", "image", "prune", "-f"]],
+            "packages": [["apt-get", "-y", "-o", "DPkg::Lock::Timeout=300", "clean"],
+                         ["apt-get", "-s", "autoremove"],
+                         ["apt-get", "-y", "-o", "DPkg::Lock::Timeout=300", "purge",
+                          "linux-image-1.2.3-4-generic"]],
+            "logs": [["journalctl", "--rotate"], ["journalctl", "--vacuum-size=200M"]],
+            "old_snaps": [["snap", "list", "--all"], ["snap", "remove", "tool", "--revision=7"]],
+        }
+        for action, commands_ in expected.items():
+            self.calls.clear()
+            with mock.patch.object(upkeep, "free_bytes", side_effect=[100, 350]):
+                self.ask(action)
+                upkeep.clean()
+            self.assertEqual(self.calls, commands_, action)
+            self.assertEqual(self.result()["status"], "succeeded")
+            self.assertEqual(self.result()["freed_bytes"], 250)
+        self.assertEqual(self.scans, 4)  # started after every cleanup
+
+    def test_the_running_kernel_is_never_purged(self):
+        self.ask("packages")
+        upkeep.clean()
+        purge = [c for c in self.calls if "purge" in c][0]
+        self.assertNotIn(f"linux-image-{upkeep.running_kernel()}-generic", purge)
+
+    def test_the_request_is_always_removed(self):
+        self.ask("logs")
+        upkeep.clean()
+        self.assertEqual(self.leftovers(), [])
+
+    def test_refused_requests_run_nothing_and_are_removed(self):
+        target = os.path.join(self.state, "precious")
+        with open(target, "w") as f:
+            f.write("logs")
+        os.symlink(target, os.path.join(self.requests, self.ID))
+        self.ask("rm -rf /", "0b1f6a3e-0000-4000-8000-000000000002")
+        self.ask("x" * 500, "0b1f6a3e-0000-4000-8000-000000000003")
+        self.ask("logs", "../escape")
+        self.ask("logs", "not-a-uuid")
+        self.ask("Logs; docker system prune -a", "0b1f6a3e-0000-4000-8000-000000000004")
+        os.mkdir(os.path.join(self.requests, "0b1f6a3e-0000-4000-8000-000000000005"))
+        upkeep.clean()
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.scans, 0)
+        self.assertEqual(self.leftovers(), [])
+        self.assertTrue(os.path.exists(target), "a symlink target must survive")
+        for i in range(1, 6):
+            r = self.result(f"0b1f6a3e-0000-4000-8000-00000000000{i}")
+            self.assertEqual((r["status"], r["action"]), ("failed", None))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "results", "not-a-uuid.json")))
+
+    def test_a_failing_command_is_reported_and_stops_the_action(self):
+        self.codes["docker"] = 1
+        self.outputs["docker"] = "cannot connect"
+        self.ask("docker_leftovers")
+        upkeep.clean()
+        self.assertEqual(len(self.calls), 1)
+        r = self.result()
+        self.assertEqual(r["status"], "failed")
+        self.assertIn("cannot connect", r["detail"])
+
+    def test_missing_tool_fails_cleanly(self):
+        self.ask("logs")
+        with mock.patch.object(upkeep, "run", return_value=None):
+            upkeep.clean()
+        self.assertIn("missing", self.result()["detail"])
+
+    def test_results_are_group_readable_only_and_pruned(self):
+        with mock.patch.object(upkeep, "KEEP_RESULTS", 2):
+            for i in range(1, 4):
+                self.ask("scan", f"0b1f6a3e-0000-4000-8000-00000000000{i}")
+                with mock.patch.object(upkeep, "free_bytes", return_value=0):
+                    upkeep.clean()
+        names = sorted(os.listdir(os.path.join(self.state, "results")))
+        self.assertEqual(len(names), 2)
+        mode = stat.S_IMODE(os.stat(os.path.join(self.state, "results", names[0])).st_mode)
+        self.assertEqual(mode, 0o640)
+
+    def test_old_kernel_filter(self):
+        running = upkeep.running_kernel()
+        text = (f"Remv linux-image-{running}-generic [1]\nRemv linux-modules-{running}-generic [1]\n"
+                "Remv linux-image-9.9.9-1-generic [1]\nRemv linux-firmware [1]\nRemv libc6 [1]\n")
+        with mock.patch.object(upkeep, "output", return_value=text):
+            self.assertEqual(upkeep.old_kernels(), ["linux-image-9.9.9-1-generic"])
+
+
 if __name__ == "__main__":
     unittest.main()

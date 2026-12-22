@@ -1,0 +1,8 @@
+[Unit]
+Description=Run HomeOps cleanups when the app asks for one
+
+[Path]
+DirectoryNotEmpty=/var/lib/homeops/requests
+
+[Install]
+WantedBy=multi-user.target
