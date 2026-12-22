@@ -337,14 +337,19 @@ class _Session {
       _shell = shell;
       _sshUser = user;
       h._loginLimiter.reset(ticket.userId);
-      shell.output.listen((b) {
-        if (!_closed) ch.sink.add(b is Uint8List ? b : Uint8List.fromList(b));
-      }, onError: (_) {});
       unawaited(shell.done.then((_) => _finish('ssh_closed'), onError: (_) => _finish('ssh_closed')));
       _opened = true;
       await audit(h.db, ticket.householdId, ticket.userId, 'terminal', _sessionId, 'opened',
           {'ssh_user': _sshUser});
+      // "ready" goes first, then the shell's first output (the greeting and the
+      // prompt). The output used to be forwarded while the audit row was being
+      // written, so it reached the app ahead of "ready" and was wiped by it,
+      // leaving the prompt low on an empty screen. The shell's output stream
+      // holds what it says until it is listened to.
       _text({'type': 'ready'});
+      shell.output.listen((b) {
+        if (!_closed) ch.sink.add(b is Uint8List ? b : Uint8List.fromList(b));
+      }, onError: (_) {});
       _startTimers();
     } on TerminalLoginException catch (e) {
       _finish('login_failed', switch (e.kind) {

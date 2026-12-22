@@ -46,8 +46,11 @@ class PaneView extends StatelessWidget {
   final TerminalWorkspace workspace;
   final PaneSession pane;
 
-  /// Draw the focus border (only useful when there is more than one pane).
-  final bool showFocus;
+  /// Draw the title bar above the terminal, as Terminator does.
+  final bool showTitleBar;
+
+  /// The tab has other panes, so this one can go without closing the tab.
+  final bool canClose;
   final FocusOnKeyEventCallback onKey;
   final void Function(PaneSession pane, Offset globalPosition) onMenu;
   final VoidCallback onClose;
@@ -56,7 +59,8 @@ class PaneView extends StatelessWidget {
     super.key,
     required this.workspace,
     required this.pane,
-    required this.showFocus,
+    required this.showTitleBar,
+    required this.canClose,
     required this.onKey,
     required this.onMenu,
     required this.onClose,
@@ -67,78 +71,188 @@ class PaneView extends StatelessWidget {
     final brightness = Theme.of(context).brightness;
     final theme = terminalTheme(brightness);
     final focused = identical(workspace.focused, pane);
-    final scheme = Theme.of(context).colorScheme;
     return ListenableBuilder(
       listenable: Listenable.merge([pane, workspace]),
       builder: (context, _) => Listener(
         onPointerDown: (_) => workspace.focusPane(pane),
-        child: DecoratedBox(
-          decoration: BoxDecoration(color: theme.background),
-          position: DecorationPosition.background,
-          child: DecoratedBox(
-            // In front of the terminal, so the border is not painted over.
-            position: DecorationPosition.foreground,
-            decoration: BoxDecoration(
-              border: showFocus
-                  ? Border.all(
-                      color: focused ? scheme.primary : Colors.transparent,
-                      width: 1.5,
-                    )
-                  : null,
-            ),
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: TerminalView(
-                    pane.terminal,
-                    controller: pane.controller,
-                    focusNode: pane.focus,
-                    scrollController: pane.scroll,
-                    autofocus: focused,
-                    readOnly: !pane.live,
-                    theme: theme,
-                    textStyle: terminalStyle(workspace.fontSize),
-                    padding: const EdgeInsets.all(8),
-                    shortcuts: terminalShortcuts(Theme.of(context).platform),
-                    onKeyEvent: onKey,
-                    onSecondaryTapDown: (d, _) =>
-                        onMenu(pane, d.globalPosition),
-                  ),
+        child: ColoredBox(
+          color: theme.background,
+          child: Column(
+            children: [
+              if (showTitleBar)
+                PaneTitleBar(
+                  workspace: workspace,
+                  pane: pane,
+                  focused: focused,
+                  canClose: canClose,
+                  onMenu: onMenu,
+                  onClose: onClose,
                 ),
-                if (pane.state == PaneState.connecting)
-                  Positioned.fill(
-                    child: _Scrim(
-                      theme: theme,
-                      child: _Status(pane: pane, theme: theme),
-                    ),
-                  ),
-                if (pane.state == PaneState.failed)
-                  Positioned.fill(
-                    child: _Scrim(
-                      theme: theme,
-                      child: _Status(
-                        pane: pane,
-                        theme: theme,
-                        workspace: workspace,
-                        onClose: onClose,
+              Expanded(
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: Scrollbar(
+                        controller: pane.scroll,
+                        thickness: 6,
+                        radius: const Radius.circular(3),
+                        child: TerminalView(
+                          pane.terminal,
+                          controller: pane.controller,
+                          focusNode: pane.focus,
+                          scrollController: pane.scroll,
+                          autofocus: focused,
+                          readOnly: !pane.live,
+                          theme: theme,
+                          textStyle: terminalStyle(workspace.fontSize),
+                          padding: const EdgeInsets.fromLTRB(8, 6, 12, 6),
+                          shortcuts:
+                              terminalShortcuts(Theme.of(context).platform),
+                          onKeyEvent: onKey,
+                          onSecondaryTapDown: (d, _) =>
+                              onMenu(pane, d.globalPosition),
+                        ),
                       ),
                     ),
-                  ),
-                if (pane.state == PaneState.ended)
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: _EndedBar(
-                      pane: pane,
-                      workspace: workspace,
-                      theme: theme,
-                      onClose: onClose,
-                    ),
-                  ),
-              ],
-            ),
+                    if (pane.state == PaneState.connecting)
+                      Positioned.fill(
+                        child: _Scrim(
+                          theme: theme,
+                          child: _Status(pane: pane, theme: theme),
+                        ),
+                      ),
+                    if (pane.state == PaneState.failed)
+                      Positioned.fill(
+                        child: _Scrim(
+                          theme: theme,
+                          child: _Status(
+                            pane: pane,
+                            theme: theme,
+                            workspace: workspace,
+                            onClose: onClose,
+                          ),
+                        ),
+                      ),
+                    if (pane.state == PaneState.ended)
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: _EndedBar(
+                          pane: pane,
+                          workspace: workspace,
+                          theme: theme,
+                          onClose: onClose,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The strip above a pane: its menu, what the shell calls itself
+/// (`user@host: ~/dir`), the size in characters, and close. The focused pane's
+/// strip is in the accent colour, so it is clear where the keys go.
+class PaneTitleBar extends StatelessWidget {
+  final TerminalWorkspace workspace;
+  final PaneSession pane;
+  final bool focused;
+  final bool canClose;
+  final void Function(PaneSession pane, Offset globalPosition) onMenu;
+  final VoidCallback onClose;
+  const PaneTitleBar({
+    super.key,
+    required this.workspace,
+    required this.pane,
+    required this.focused,
+    required this.canClose,
+    required this.onMenu,
+    required this.onClose,
+  });
+
+  static const height = 28.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final colors = context.colors;
+    final bg = focused ? scheme.primaryContainer : scheme.surfaceContainerHighest;
+    final fg = focused ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
+    final dot = switch (pane.state) {
+      PaneState.live => colors.success,
+      PaneState.connecting => colors.warning,
+      PaneState.failed => colors.danger,
+      PaneState.ended => colors.muted,
+    };
+    final title = pane.title.isNotEmpty
+        ? pane.title
+        : '${workspace.username} · shell ${pane.number}';
+    final small = TextStyle(fontSize: 12, color: fg);
+    return Material(
+      color: bg,
+      child: SizedBox(
+        height: height,
+        child: Row(
+          children: [
+            Builder(
+              builder: (context) => IconButton(
+                tooltip: 'Pane menu',
+                iconSize: 16,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(width: 32, height: height),
+                color: fg,
+                icon: const Icon(Icons.view_agenda_outlined),
+                onPressed: () {
+                  final box = context.findRenderObject() as RenderBox;
+                  onMenu(pane, box.localToGlobal(Offset(0, box.size.height)));
+                },
+              ),
+            ),
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: small.copyWith(
+                  fontWeight: focused ? FontWeight.w600 : FontWeight.w400,
+                ),
+              ),
+            ),
+            ValueListenableBuilder<(int, int)>(
+              valueListenable: pane.size,
+              builder: (context, size, _) => Text(
+                '${size.$1}×${size.$2}',
+                style: small.copyWith(
+                  color: fg.withValues(alpha: 0.7),
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+            if (canClose)
+              IconButton(
+                tooltip: 'Close pane (Ctrl+Shift+W)',
+                iconSize: 15,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(width: 30, height: height),
+                color: fg,
+                icon: const Icon(Icons.close),
+                onPressed: onClose,
+              )
+            else
+              const SizedBox(width: 10),
+          ],
         ),
       ),
     );
@@ -277,7 +391,7 @@ class SplitTreeView extends StatelessWidget {
     required this.buildPane,
   });
 
-  static const _grip = 8.0;
+  static const _grip = 6.0;
 
   @override
   Widget build(BuildContext context) {
@@ -289,7 +403,7 @@ class SplitTreeView extends StatelessWidget {
       builder: (context, c) {
         final total = (horizontal ? c.maxWidth : c.maxHeight) - _grip;
         final first = (total * n.ratio).clamp(0.0, total);
-        final line = Theme.of(context).colorScheme.outlineVariant;
+        final line = Theme.of(context).colorScheme.outline;
         return Flex(
           direction: n.axis,
           children: [
@@ -320,12 +434,9 @@ class SplitTreeView extends StatelessWidget {
                   height: horizontal ? null : _grip,
                   child: Center(
                     child: Container(
-                      width: horizontal ? 2 : 36,
-                      height: horizontal ? 36 : 2,
-                      decoration: BoxDecoration(
-                        color: line,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
+                      width: horizontal ? 1 : null,
+                      height: horizontal ? null : 1,
+                      color: line,
                     ),
                   ),
                 ),
