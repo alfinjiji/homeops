@@ -24,15 +24,6 @@ class RemoteStatus {
 RemoteStatus remoteStatus(NetworkInfo n, DateTime now) {
   final server = n.server;
   final state = n.state;
-  if (server == null || state == 'not running') {
-    return RemoteStatus(
-      'Off',
-      'Remote access is off',
-      'The Tailscale container is not running, so the app only works on your home network.',
-      (c) => c.muted,
-      Icons.public_off_outlined,
-    );
-  }
   if (state == 'unknown') {
     return RemoteStatus(
       'Unknown',
@@ -40,6 +31,15 @@ RemoteStatus remoteStatus(NetworkInfo n, DateTime now) {
       'The Tailscale container is there but gave no status. Its state is not known.',
       (c) => c.warning,
       Icons.help_outline,
+    );
+  }
+  if (server == null || state == 'not running') {
+    return RemoteStatus(
+      'Off',
+      'Remote access is off',
+      'The Tailscale container is not running, so the app only works on your home network.',
+      (c) => c.muted,
+      Icons.public_off_outlined,
     );
   }
   if (state == 'Running' && server.online != false) {
@@ -122,7 +122,7 @@ class _Network extends StatelessWidget {
     final main = <Widget>[
       _StatusCard(status),
       for (final warning in server?.health ?? const <String>[]) NoticeBanner(warning),
-      if (off)
+      if (info.state == 'not running')
         EmptyState(
           icon: Icons.public_off_outlined,
           title: 'Turn on remote access',
@@ -130,7 +130,7 @@ class _Network extends StatelessWidget {
               'The steps are in docs/runbooks/anywhere-access.md.',
           extra: const CommandBox(enableCommand),
         )
-      else ...[
+      else if (server != null) ...[
         const SectionLabel('This server'),
         _ServerCard(info, server, now),
       ],

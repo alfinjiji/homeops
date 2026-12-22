@@ -201,8 +201,9 @@ class HouseholdHandler {
       return asInt(r?['c']) ?? 0;
     }
 
+    // Bills, not missed months: the dashboard shows one row per bill.
     final overdue = await count('''
-      SELECT count(*) AS c FROM bill_occurrences o JOIN bills b ON b.id=o.bill_id
+      SELECT count(DISTINCT o.bill_id) AS c FROM bill_occurrences o JOIN bills b ON b.id=o.bill_id
       WHERE b.household_id=@h AND b.archived_at IS NULL AND b.is_active
         AND o.status<>'paid' AND o.due_date < @today
     ''', {'h': hid, 'today': today});

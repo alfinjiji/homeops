@@ -208,6 +208,16 @@ void main() {
       expect(r.$2['state'], 'not running');
       expect(r.$2['server'], isNull);
       expect(r.$2['stale'], true);
+      // The sidecar is there but silent: no server card with empty fields.
+      report('tailnet.json', {
+        'schema': 1,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+        'state': 'unknown',
+        'peers': <Object?>[],
+      });
+      r = await call('GET', '/server/network', token: admin);
+      expect(r.$2['state'], 'unknown');
+      expect(r.$2['server'], isNull);
       File('${state.path}/tailnet.json').deleteSync();
     });
 

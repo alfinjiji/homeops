@@ -112,7 +112,8 @@ class SystemHandler {
     final report = _report('tailnet.json');
     final peers = _list(report?['peers']).whereType<Map>().toList();
     final updated = asDateTime(report?['updated_at']);
-    final server = report == null || report['state'] == 'not running'
+    // No server card unless the sidecar answered: not running or silent.
+    final server = report == null || report['state'] == 'not running' || report['state'] == 'unknown'
         ? null
         : {
             for (final k in const [

@@ -257,6 +257,7 @@ homeops /mnt/homeops/pool fuse.mergerfs rw 0 0
       for (final id in [waste, water, gas, today0]) {
         await db.query('DELETE FROM bill_occurrences WHERE bill_id=@b', {'b': id});
       }
+      final before = (await call('GET', '/dashboard')).$2['counts']['overdue_bills'] as int;
       for (final d in [10, 40, 70, 100, 130]) {
         await occ(waste, d);
       }
@@ -272,6 +273,9 @@ homeops /mnt/homeops/pool fuse.mergerfs rw 0 0
       final due = {
         for (final r in dash.$2['bills_due'] as List) (r as Map)['bill_name']: r
       };
+      // Bills, not missed months: Water (two missed) and Gas (one) add two.
+      expect((dash.$2['counts']['overdue_bills'] as int) - before, 2);
+
       // Other tests leave bills behind; only these four are ours.
       expect(due.keys, containsAll(['Waste', 'Water', 'Gas', 'Today']));
 

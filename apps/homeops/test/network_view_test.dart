@@ -126,6 +126,16 @@ void main() {
     expect(find.text('This server'), findsNothing);
   });
 
+  testWidgets('a silent Tailscale container is "unknown", not green', (tester) async {
+    await _show(tester, _Api(const NetworkInfo(installed: true, state: 'unknown')));
+    expect(find.text('Remote access did not answer'), findsOneWidget);
+    expect(find.text('Unknown'), findsOneWidget);
+    expect(find.text('This server'), findsNothing);
+    expect(find.textContaining('Connected to Tailscale'), findsNothing);
+    expect(find.textContaining('Paired devices'), findsNothing);
+    expect(find.text('Turn on remote access'), findsNothing);
+  });
+
   testWidgets('an old server asks to be updated', (tester) async {
     await _show(tester, _Api(const NetworkInfo(supported: false)));
     expect(find.text('Update the server'), findsOneWidget);
