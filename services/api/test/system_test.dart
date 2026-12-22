@@ -158,6 +158,69 @@ void main() {
       expect(r.$2['outdated'], true);
       expect(r.$2['specs'], isNull);
     });
+    test('network: the server for everyone, the paired devices for admins', () async {
+      // The system report is there but this one is not: older scripts.
+      var r = await call('GET', '/server/network', token: member);
+      expect(r.$1, 200);
+      expect(r.$2['installed'], false);
+      expect(r.$2['outdated'], true);
+      expect(r.$2['server'], isNull);
+
+      report('tailnet.json', {
+        'schema': 1,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+        'state': 'Running',
+        'name': 'homelab-01',
+        'dns_name': 'homelab-01.tail1234.ts.net',
+        'ips': ['100.64.0.1'],
+        'online': true,
+        'version': '1.78.1',
+        'key_expiry': '2027-06-01T00:00:00Z',
+        'https': true,
+        'health': <Object?>[],
+        'offline_since': null,
+        'secret_extra': 'must not be served',
+        'peers': [
+          {'name': 'pixel', 'ips': ['100.64.0.7'], 'online': true, 'connection': 'direct'},
+          {'name': 'old-phone', 'ips': ['100.64.0.9'], 'online': false, 'connection': 'offline'},
+        ],
+      });
+      r = await call('GET', '/server/network', token: member);
+      expect(r.$2['installed'], true);
+      expect(r.$2['stale'], false);
+      expect(r.$2['server']['ips'], ['100.64.0.1']);
+      expect(r.$2['server'].containsKey('secret_extra'), false);
+      expect(r.$2['device_count'], 2);
+      expect(r.$2['devices_online'], 1);
+      expect(r.$2['devices'], isNull, reason: 'other people\'s devices are for admins');
+      r = await call('GET', '/server/network', token: admin);
+      expect((r.$2['devices'] as List).map((d) => d['name']), ['pixel', 'old-phone']);
+      expect((await call('GET', '/server/network')).$1, 401);
+
+      // The sidecar is not running: no server card, no devices.
+      report('tailnet.json', {
+        'schema': 1,
+        'updated_at': '2020-01-01T00:00:00+00:00',
+        'state': 'not running',
+        'peers': <Object?>[],
+      });
+      r = await call('GET', '/server/network', token: admin);
+      expect(r.$2['state'], 'not running');
+      expect(r.$2['server'], isNull);
+      expect(r.$2['stale'], true);
+      // The sidecar is there but silent: no server card with empty fields.
+      report('tailnet.json', {
+        'schema': 1,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+        'state': 'unknown',
+        'peers': <Object?>[],
+      });
+      r = await call('GET', '/server/network', token: admin);
+      expect(r.$2['state'], 'unknown');
+      expect(r.$2['server'], isNull);
+      File('${state.path}/tailnet.json').deleteSync();
+    });
+
     group('cleanup', () {
       Future<(int, Map<String, dynamic>)> clean(Object? actions,
               {String? token, bool confirm = true}) =>

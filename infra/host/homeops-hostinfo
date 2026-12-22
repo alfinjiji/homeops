@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 STATE_DIR = os.environ.get("HOMEOPS_STATE_DIR", "/var/lib/homeops")
 STATUS = os.path.join(STATE_DIR, "status.json")
 STATE = os.path.join(STATE_DIR, "state.json")
+TAILNET = os.path.join(STATE_DIR, "tailnet.json")
 RAPL = os.environ.get("RAPL_ROOT", "/sys/class/powercap")
 SMART_EVERY = 30 * 60
 
@@ -178,23 +179,97 @@ def backup():
     }
 
 
-def remote():
+def tailscale_status():
+    """`tailscale status --json` from the sidecar: (kind, json). kind is
+    "not running" (no sidecar), "unknown" (it did not answer) or "ok"."""
     r = run("docker", "ps", "-q", "--filter", "label=com.docker.compose.service=tailscale")
     if r is None or not r.stdout.strip():
-        return {"state": "not running"}
+        return "not running", {}
     r = run("docker", "exec", r.stdout.split()[0], "tailscale", "status", "--json")
     if r is None or r.returncode != 0:
-        return {"state": "unknown"}
+        return "unknown", {}
     try:
         j = json.loads(r.stdout)
     except ValueError:
-        return {"state": "unknown"}
+        return "unknown", {}
+    return "ok", j if isinstance(j, dict) else {}
+
+
+def remote(status=None):
+    kind, j = status or tailscale_status()
+    if kind != "ok":
+        return {"state": kind}
     me = j.get("Self") or {}
     return {
         "state": j.get("BackendState", "unknown"),
         "online": me.get("Online"),
         "dns_name": (me.get("DNSName") or "").rstrip(".") or None,
     }
+
+
+CLIENT_TAG = "tag:homeops-client"
+
+
+def seen(value):
+    """Tailscale writes "0001-01-01T00:00:00Z" for a node never seen."""
+    return None if not value or str(value).startswith("0001") else value
+
+
+def connection(peer):
+    if not peer.get("Online"):
+        return "offline"
+    if peer.get("CurAddr"):
+        return "direct"
+    if peer.get("Relay"):
+        return "relay"
+    return "idle"
+
+
+def tailnet(status, down_since, at):
+    """What Server -> Network shows. Only this server and the devices paired
+    with HomeOps (tag:homeops-client) are listed, never the rest of the tailnet,
+    and never a peer's public address: just whether the path is direct or relayed.
+    Returns the report and when the server went offline (None while it is up)."""
+    kind, j = status
+    report = {"schema": 1, "updated_at": now_iso(at), "state": kind, "peers": []}
+    down = False
+    if kind == "ok":
+        me = j.get("Self") or {}
+        net = j.get("CurrentTailnet") or {}
+        state = j.get("BackendState", "unknown")
+        down = state != "Running" or me.get("Online") is False
+        report.update({
+            "state": state,
+            "name": me.get("HostName"),
+            "dns_name": (me.get("DNSName") or "").rstrip(".") or None,
+            "ips": [ip for ip in me.get("TailscaleIPs") or [] if isinstance(ip, str)],
+            "online": me.get("Online"),
+            "os": me.get("OS"),
+            "version": (j.get("Version") or "").split("-")[0] or None,
+            "key_expiry": seen(me.get("KeyExpiry")),
+            "tailnet": net.get("Name"),
+            "magic_dns": net.get("MagicDNSEnabled"),
+            "https": bool(j.get("CertDomains")),
+            "health": [h for h in j.get("Health") or [] if isinstance(h, str)][:5],
+        })
+        for peer in (j.get("Peer") or {}).values():
+            if CLIENT_TAG not in (peer.get("Tags") or []):
+                continue
+            report["peers"].append({
+                "name": peer.get("HostName"),
+                "ips": [ip for ip in peer.get("TailscaleIPs") or [] if isinstance(ip, str)],
+                "os": peer.get("OS"),
+                "online": bool(peer.get("Online")),
+                "connection": connection(peer),
+                "last_seen": seen(peer.get("LastSeen")),
+            })
+        report["peers"].sort(key=lambda p: (not p["online"], (p["name"] or "").lower()))
+    if kind == "unknown":
+        since = down_since  # the sidecar did not answer: keep what was known
+    else:
+        since = (down_since or now_iso(at)) if down else None
+    report["offline_since"] = since
+    return report, since
 
 
 def main():
@@ -205,14 +280,18 @@ def main():
     # SMART changes slowly and reading it can wake a sleeping drive.
     if at - state.get("smart_at", 0) >= SMART_EVERY:
         state["drives"], state["smart_at"] = drives(state.get("drives", [])), at
+    status = tailscale_status()
+    report, down = tailnet(status, state.get("tailnet_down_since"), at)
+    state["tailnet_down_since"] = down
     save(STATE, state, 0o600)
+    save(TAILNET, report, 0o644)
     save(STATUS, {
         "updated_at": now_iso(at),
         "power_w": watts,
         "energy_wh": energy,
         "drives": state.get("drives", []),
         "backup": backup(),
-        "remote": remote(),
+        "remote": remote(status),
     }, 0o644)
 
 

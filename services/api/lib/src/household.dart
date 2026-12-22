@@ -201,8 +201,9 @@ class HouseholdHandler {
       return asInt(r?['c']) ?? 0;
     }
 
+    // Bills, not missed months: the dashboard shows one row per bill.
     final overdue = await count('''
-      SELECT count(*) AS c FROM bill_occurrences o JOIN bills b ON b.id=o.bill_id
+      SELECT count(DISTINCT o.bill_id) AS c FROM bill_occurrences o JOIN bills b ON b.id=o.bill_id
       WHERE b.household_id=@h AND b.archived_at IS NULL AND b.is_active
         AND o.status<>'paid' AND o.due_date < @today
     ''', {'h': hid, 'today': today});
@@ -238,6 +239,36 @@ class HouseholdHandler {
         AND o.status<>'paid'
       ORDER BY o.due_date ASC LIMIT 5
     ''', {'h': hid});
+    // One row per bill for the dashboard's "Due soon": the next unpaid due date
+    // from today on, with whatever is already overdue folded into it. Grouping
+    // happens here, before the limit, so one bill's pre-generated months can
+    // never crowd out another bill. A bill that is overdue with nothing ahead
+    // still gets a row. The unpaid part of a part-paid occurrence counts.
+    final billsDue = await db.query('''
+      SELECT b.id AS bill_id, b.name AS bill_name, b.currency AS bill_currency,
+             n.id AS occurrence_id, n.due_date AS next_due,
+             GREATEST(COALESCE(n.expected_amount_cents, 0) - COALESCE(n.paid_amount_cents, 0), 0) AS next_cents,
+             n.expected_amount_cents IS NOT NULL AS next_known,
+             COALESCE(n.carried, 0) AS next_carried,
+             COALESCE(od.cnt, 0) AS overdue_count, od.since AS overdue_since,
+             COALESCE(od.cents, 0) AS overdue_cents
+      FROM bills b
+      LEFT JOIN LATERAL (
+        SELECT o.id, o.due_date, o.expected_amount_cents, o.paid_amount_cents,
+               (SELECT sum(cents) FROM occurrence_carries WHERE target_id=o.id) AS carried
+        FROM bill_occurrences o
+        WHERE o.bill_id=b.id AND o.status<>'paid' AND o.due_date >= @today
+        ORDER BY o.due_date LIMIT 1) n ON true
+      LEFT JOIN LATERAL (
+        SELECT count(*) AS cnt, min(due_date) AS since,
+               sum(GREATEST(COALESCE(expected_amount_cents, 0) - COALESCE(paid_amount_cents, 0), 0)) AS cents
+        FROM bill_occurrences
+        WHERE bill_id=b.id AND status<>'paid' AND due_date < @today) od ON true
+      WHERE b.household_id=@h AND b.archived_at IS NULL AND b.is_active
+        AND (n.id IS NOT NULL OR COALESCE(od.cnt, 0) > 0)
+      ORDER BY (COALESCE(od.cnt, 0) > 0) DESC, COALESCE(n.due_date, od.since), b.name
+      LIMIT 20
+    ''', {'h': hid, 'today': today});
     final recent = await db.query('''
       SELECT o.*, b.name AS bill_name, b.currency AS bill_currency
       FROM bill_occurrences o JOIN bills b ON b.id=o.bill_id
@@ -253,8 +284,12 @@ class HouseholdHandler {
       FROM bills b
       LEFT JOIN categories c ON c.id = b.category_id
       LEFT JOIN LATERAL (
-        SELECT paid_at, paid_amount_cents, units FROM bill_occurrences
-        WHERE bill_id=b.id AND paid_at IS NOT NULL ORDER BY paid_at DESC, due_date DESC LIMIT 1) p ON true
+        SELECT paid_at, paid_amount_cents, units FROM bill_occurrences o
+        WHERE bill_id=b.id AND paid_at IS NOT NULL
+          -- not a due that was only covered by an earlier overpayment
+          AND NOT EXISTS (SELECT 1 FROM occurrence_carries c
+                          WHERE c.target_id=o.id AND c.cents >= o.paid_amount_cents)
+        ORDER BY paid_at DESC, due_date DESC LIMIT 1) p ON true
       LEFT JOIN LATERAL (
         SELECT due_date, expected_amount_cents FROM bill_occurrences
         WHERE bill_id=b.id AND status<>'paid' ORDER BY due_date LIMIT 1) n ON true
@@ -296,6 +331,25 @@ class HouseholdHandler {
           }
       ],
       'upcoming_bills': upcoming.map(occWithBill).toList(),
+      'bills_due': [
+        for (final r in billsDue)
+          {
+            'bill_id': r['bill_id'].toString(),
+            'bill_name': r['bill_name'],
+            'currency': r['bill_currency'],
+            'occurrence_id': r['occurrence_id']?.toString(),
+            'next_due': asDate(r['next_due']) == null ? null : isoDate(asDate(r['next_due'])),
+            'next_cents': r['occurrence_id'] == null || r['next_known'] != true
+                ? null
+                : asInt(r['next_cents']),
+            // Already paid on this due from an earlier overpayment.
+            'next_carried_cents': asInt(r['next_carried']) ?? 0,
+            'overdue_count': asInt(r['overdue_count']) ?? 0,
+            'overdue_since':
+                asDate(r['overdue_since']) == null ? null : isoDate(asDate(r['overdue_since'])),
+            'overdue_cents': asInt(r['overdue_cents']) ?? 0,
+          }
+      ],
       'recent_payments': recent.map(occWithBill).toList(),
     });
   }

@@ -58,6 +58,24 @@ If a cleanup says "The server did not answer", run
 `systemctl status homeops-clean.path homeops-clean.service` and
 `journalctl -u homeops-clean`.
 
+## Network (Tailscale)
+
+**Server → Network** shows how the server is reached away from home: whether it
+is online, its Tailscale IP and name, the home address, the Tailscale version,
+when its key expires, whether HTTPS and MagicDNS are on, and any warning
+Tailscale reports. Admins also see the devices paired with HomeOps (name,
+Tailscale IP, online or offline, direct or relayed, last seen); other members
+see only how many.
+
+It needs the `anywhere` profile (`docker compose --profile anywhere up -d`; see
+`anywhere-access.md`) and the host scripts. The host script asks the Tailscale
+container for `tailscale status --json` every minute and writes
+`/var/lib/homeops/tailnet.json`. Only this server and nodes tagged
+`tag:homeops-client` are listed, never the rest of your tailnet, and no peer's
+public address is kept (just direct or relayed). No Tailscale API key is needed.
+Run `sudo ./infra/host/install.sh` again after upgrading so the script is
+updated; until then the page says the scripts are out of date.
+
 ## Alerts
 
 Reminders (in the inbox and on Telegram or email, as for any reminder) open once
@@ -71,6 +89,7 @@ per problem and close when it is gone:
 | Drive health | A drive reports warning or failing (existing ones stay quiet at first) |
 | Hot | Above 85 °C for 5 minutes |
 | Memory | Above 92% used for 5 minutes |
+| Remote access offline | The server's Tailscale node has been offline for 5 minutes (existing outages stay quiet at first). Not raised when the Tailscale container is not running. |
 
 They need the health agent (`--profile health`) and the host scripts. Reminders
 go to every member, so they name the problem but never include log lines. Marking

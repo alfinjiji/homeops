@@ -9,6 +9,7 @@ import '../src/models.dart';
 import '../src/theme.dart';
 import '../src/widgets.dart';
 import 'health_view.dart';
+import 'network_view.dart';
 import 'storage_view.dart';
 import 'system_view.dart';
 import 'tasks_view.dart';
@@ -335,6 +336,7 @@ class ServerScreen extends StatelessWidget {
     final tabs = <(String, Widget)>[
       ('Health', HealthView(api: api)),
       ('System', SystemView(api: api)),
+      ('Network', NetworkView(api: api)),
       if (admin) ('Tasks', TasksView(api: api)),
       ('Services', ServicesView(api: api)),
       ('Usage', UsageView(api: api)),

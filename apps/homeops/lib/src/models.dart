@@ -424,9 +424,95 @@ class BillOverview {
       );
 }
 
+/// One bill on the dashboard's "Due soon": its next unpaid due date, with
+/// whatever is already overdue added on, so it never lists a bill twice.
+class BillDue {
+  final String billId;
+  final String name;
+  final String currency;
+  final DateTime? nextDue;
+  final int? nextCents;
+
+  /// Part of the next due that an earlier overpayment already covers.
+  final int nextCarriedCents;
+  final int overdueCount;
+  final DateTime? overdueSince;
+  final int overdueCents;
+
+  const BillDue({
+    required this.billId,
+    required this.name,
+    this.currency = 'INR',
+    this.nextDue,
+    this.nextCents,
+    this.nextCarriedCents = 0,
+    this.overdueCount = 0,
+    this.overdueSince,
+    this.overdueCents = 0,
+  });
+
+  bool get hasOverdue => overdueCount > 0;
+
+  /// What to pay now: the next amount plus the overdue part. Null when no
+  /// amount is known for either.
+  int? get totalCents =>
+      nextCents == null && overdueCents == 0 ? null : (nextCents ?? 0) + overdueCents;
+
+  /// The date the row sorts and is labelled by.
+  DateTime? get dueDate => nextDue ?? overdueSince;
+
+  factory BillDue.fromJson(Map<String, dynamic> j) => BillDue(
+        billId: j['bill_id'].toString(),
+        name: (j['bill_name'] ?? 'Bill').toString(),
+        currency: (j['currency'] ?? 'INR').toString(),
+        nextDue: parseDateOnly(j['next_due']),
+        nextCents: _i(j['next_cents']),
+        nextCarriedCents: _i(j['next_carried_cents']) ?? 0,
+        overdueCount: _i(j['overdue_count']) ?? 0,
+        overdueSince: parseDateOnly(j['overdue_since']),
+        overdueCents: _i(j['overdue_cents']) ?? 0,
+      );
+
+  /// For a server that does not send `bills_due` yet: the same grouping from
+  /// its list of unpaid occurrences (oldest first).
+  static List<BillDue> group(List<Occurrence> unpaid) {
+    int unpaidPart(Occurrence o) {
+      final left = (o.expectedCents ?? 0) - (o.paidCents ?? 0);
+      return left > 0 ? left : 0;
+    }
+
+    final byBill = <String, List<Occurrence>>{};
+    for (final o in unpaid) {
+      byBill.putIfAbsent(o.billId, () => []).add(o);
+    }
+    BillDue one(List<Occurrence> list) {
+      final late = list.where((o) => o.isOverdue).toList();
+      final next = list.where((o) => !o.isOverdue).firstOrNull;
+      return BillDue(
+        billId: list.first.billId,
+        name: list.first.billName ?? 'Bill',
+        currency: list.first.currency ?? 'INR',
+        nextDue: next?.dueDate,
+        nextCents: next == null || next.expectedCents == null ? null : unpaidPart(next),
+        overdueCount: late.length,
+        overdueSince: late.isEmpty ? null : late.first.dueDate,
+        overdueCents: late.fold(0, (sum, o) => sum + unpaidPart(o)),
+      );
+    }
+
+    final out = [for (final list in byBill.values) one(list)];
+    out.sort((a, b) {
+      if (a.hasOverdue != b.hasOverdue) return a.hasOverdue ? -1 : 1;
+      return a.dueDate!.compareTo(b.dueDate!);
+    });
+    return out;
+  }
+}
+
 class Dashboard {
   final Map<String, int> counts;
   final List<Occurrence> upcomingBills;
+  final List<BillDue>? _billsDue;
   final List<Occurrence> recentPayments;
   final DateTime? today;
   final List<BillOverview> billsOverview;
@@ -437,9 +523,14 @@ class Dashboard {
     required this.recentPayments,
     this.today,
     this.billsOverview = const [],
-  });
+    List<BillDue>? billsDue,
+    // ignore: prefer_initializing_formals
+  }) : _billsDue = billsDue;
 
   int count(String k) => counts[k] ?? 0;
+
+  /// One entry per bill for "Due soon".
+  List<BillDue> get billsDue => _billsDue ?? BillDue.group(upcomingBills);
 
   factory Dashboard.fromJson(Map<String, dynamic> j) {
     final rawCounts = (j['counts'] as Map?)?.cast<String, dynamic>() ?? {};
@@ -455,6 +546,11 @@ class Dashboard {
       billsOverview: (j['bills_overview'] as List? ?? const [])
           .map((e) => BillOverview.fromJson((e as Map).cast<String, dynamic>()))
           .toList(),
+      billsDue: j['bills_due'] is List
+          ? (j['bills_due'] as List)
+              .map((e) => BillDue.fromJson((e as Map).cast<String, dynamic>()))
+              .toList()
+          : null,
     );
   }
 }

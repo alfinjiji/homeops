@@ -824,6 +824,15 @@ class ApiClient {
     }
   }
 
+  Future<NetworkInfo> getNetwork() async {
+    try {
+      return NetworkInfo.fromJson(await _request('GET', '/server/network'));
+    } on ApiException catch (e) {
+      if (e.status == 404) return const NetworkInfo(supported: false);
+      rethrow;
+    }
+  }
+
   /// Asks the server to run these cleanups (names from [CleanupOption.id], or
   /// `scan`). Answers 409 when one is already running.
   Future<void> startCleanup(List<String> actions) async {

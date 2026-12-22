@@ -103,6 +103,42 @@ class SystemHandler {
     });
   }
 
+  /// GET /server/network — this server's place on the tailnet, as the host
+  /// script saw it. Every member sees the server itself; the paired devices
+  /// (names, addresses, last seen) are for admins only, like `/devices?all=1`.
+  Future<Response> network(Request req, AuthUser user) async {
+    final hid = await resolveHousehold(auth, user, null);
+    final admin = await auth.memberRole(hid, user.id) == 'admin';
+    final report = _report('tailnet.json');
+    final peers = _list(report?['peers']).whereType<Map>().toList();
+    final updated = asDateTime(report?['updated_at']);
+    // No server card unless the sidecar answered: not running or silent.
+    final server = report == null || report['state'] == 'not running' || report['state'] == 'unknown'
+        ? null
+        : {
+            for (final k in const [
+              'name', 'dns_name', 'ips', 'online', 'os', 'version', 'key_expiry',
+              'tailnet', 'magic_dns', 'https', 'health', 'offline_since'
+            ])
+              k: report[k],
+          };
+    return jsonOk({
+      'installed': report != null,
+      // Scripts from before this page: the system report is there, this is not.
+      'outdated': report == null && _report('system.json') != null,
+      'updated_at': report?['updated_at'],
+      'stale': updated != null && DateTime.now().toUtc().difference(updated) > const Duration(minutes: 5),
+      // not running: the sidecar is off (`--profile anywhere` not started)
+      'state': report?['state'],
+      'server': server,
+      'tailnet_url': config.serverTailnetHost.isEmpty ? null : 'https://${config.serverTailnetHost}',
+      'lan_url': config.serverLanUrl.isEmpty ? null : config.serverLanUrl,
+      'device_count': peers.length,
+      'devices_online': peers.where((p) => p['online'] == true).length,
+      'devices': admin ? peers : null,
+    });
+  }
+
   /// Picks up the runner's answers, gives up on silent requests, and returns
   /// the latest jobs, newest first.
   Future<List<Map<String, Object?>>> _jobs() async {

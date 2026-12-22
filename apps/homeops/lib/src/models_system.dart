@@ -226,3 +226,115 @@ class TasksInfo {
         cron: _list(j['cron'], CronJob.fromJson),
       );
 }
+
+/// This server's Tailscale node, as the host script saw it.
+class TailnetServer {
+  final String? name, dnsName, os, version, tailnet;
+  final List<String> ips;
+  final bool? online, magicDns, https;
+  final DateTime? keyExpiry, offlineSince;
+  final List<String> health;
+  const TailnetServer({
+    this.name,
+    this.dnsName,
+    this.os,
+    this.version,
+    this.tailnet,
+    this.ips = const [],
+    this.online,
+    this.magicDns,
+    this.https,
+    this.keyExpiry,
+    this.offlineSince,
+    this.health = const [],
+  });
+  factory TailnetServer.fromJson(Map<String, dynamic> j) => TailnetServer(
+        name: _optStr(j['name']),
+        dnsName: _optStr(j['dns_name']),
+        os: _optStr(j['os']),
+        version: _optStr(j['version']),
+        tailnet: _optStr(j['tailnet']),
+        ips: [if (j['ips'] is List) for (final e in j['ips'] as List) if (e is String) e],
+        online: j['online'] is bool ? j['online'] as bool : null,
+        magicDns: j['magic_dns'] is bool ? j['magic_dns'] as bool : null,
+        https: j['https'] is bool ? j['https'] as bool : null,
+        keyExpiry: parseDateTime(j['key_expiry']),
+        offlineSince: parseDateTime(j['offline_since']),
+        health: [if (j['health'] is List) for (final e in j['health'] as List) if (e is String) e],
+      );
+}
+
+/// A device paired with HomeOps, as seen on the tailnet.
+class TailnetDevice {
+  final String name;
+  final String? os;
+  final List<String> ips;
+
+  /// direct, relay, idle or offline.
+  final String connection;
+  final bool online;
+  final DateTime? lastSeen;
+  const TailnetDevice({
+    required this.name,
+    this.os,
+    this.ips = const [],
+    this.connection = 'offline',
+    this.online = false,
+    this.lastSeen,
+  });
+  factory TailnetDevice.fromJson(Map<String, dynamic> j) => TailnetDevice(
+        name: _optStr(j['name']) ?? 'Device',
+        os: _optStr(j['os']),
+        ips: [if (j['ips'] is List) for (final e in j['ips'] as List) if (e is String) e],
+        connection: _str(j['connection']).isEmpty ? 'offline' : _str(j['connection']),
+        online: j['online'] == true,
+        lastSeen: parseDateTime(j['last_seen']),
+      );
+}
+
+/// Server → Network.
+class NetworkInfo {
+  /// False when the server is older than the app and has no such page.
+  final bool supported;
+  final bool installed, outdated, stale;
+  final DateTime? updatedAt;
+
+  /// Running, Stopped, NeedsLogin, … or "not running" (no Tailscale container)
+  /// or "unknown" (it did not answer).
+  final String? state;
+  final TailnetServer? server;
+  final String? tailnetUrl, lanUrl;
+  final int deviceCount, devicesOnline;
+
+  /// Null for members: other people's devices are for admins.
+  final List<TailnetDevice>? devices;
+  const NetworkInfo({
+    this.supported = true,
+    this.installed = false,
+    this.outdated = false,
+    this.stale = false,
+    this.updatedAt,
+    this.state,
+    this.server,
+    this.tailnetUrl,
+    this.lanUrl,
+    this.deviceCount = 0,
+    this.devicesOnline = 0,
+    this.devices,
+  });
+  factory NetworkInfo.fromJson(Map<String, dynamic> j) => NetworkInfo(
+        installed: j['installed'] == true,
+        outdated: j['outdated'] == true,
+        stale: j['stale'] == true,
+        updatedAt: parseDateTime(j['updated_at']),
+        state: _optStr(j['state']),
+        server: j['server'] is Map
+            ? TailnetServer.fromJson((j['server'] as Map).cast<String, dynamic>())
+            : null,
+        tailnetUrl: _optStr(j['tailnet_url']),
+        lanUrl: _optStr(j['lan_url']),
+        deviceCount: _int(j['device_count']),
+        devicesOnline: _int(j['devices_online']),
+        devices: j['devices'] is List ? _list(j['devices'], TailnetDevice.fromJson) : null,
+      );
+}

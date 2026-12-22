@@ -354,6 +354,9 @@ class HomeOpsApp {
         if (seg.length == 2 && seg[1] == 'system' && m == 'GET') {
           return system.system(req, user);
         }
+        if (seg.length == 2 && seg[1] == 'network' && m == 'GET') {
+          return system.network(req, user);
+        }
         if (seg.length == 2 && seg[1] == 'tasks' && m == 'GET') {
           return system.tasks(req, user);
         }

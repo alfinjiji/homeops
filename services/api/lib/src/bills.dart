@@ -329,9 +329,11 @@ class BillsHandler {
     final paidDate = b['paid_at'] == null
         ? today
         : parseBodyDate(b['paid_at'], 'paid_at');
-    var total = 0;
+    final carry = b['carry_forward'] == true;
+    var total = 0, excess = 0, stored = 0;
     var newStatus = 'paid';
     int? expected;
+    var carried = <Map<String, Object?>>[];
     late Map<String, Object?> updated;
     await db.transaction<void>((tx) async {
       final occ = await tx.queryOne(
@@ -344,8 +346,11 @@ class BillsHandler {
       total = (asInt(occ['paid_amount_cents']) ?? 0) + amount;
       expected = asInt(occ['expected_amount_cents']) ??
           asInt(bill['expected_amount_cents']);
+      // With the box ticked, what is paid beyond this due goes to the next ones.
+      excess = carry && expected != null && total > expected! ? total - expected! : 0;
+      stored = total - excess;
       newStatus =
-          (expected != null && total < expected!) ? 'partial' : 'paid';
+          (expected != null && stored < expected!) ? 'partial' : 'paid';
       final rows = await tx.query('''
         UPDATE bill_occurrences
         SET paid_amount_cents=@amt, paid_at=@date, status=@st,
@@ -354,7 +359,7 @@ class BillsHandler {
             note=COALESCE(@note, note), units=COALESCE(@units, units), paid_by=@by
         WHERE id=@id RETURNING *
       ''', {
-        'amt': total,
+        'amt': stored,
         'date': paidDate,
         'st': newStatus,
         'method': optString(b, 'payment_method'),
@@ -385,14 +390,105 @@ class BillsHandler {
           'due': nextDue,
           'exp': expected,
         });
+        if (excess > 0) {
+          carried = await _carryForward(tx, billId, bill, occId, rec, due, excess, paidDate, user.id);
+        }
       }
     });
     await audit(db, hid, user.id, 'bill_occurrence', occId, 'paid', {
       'amount_cents': amount,
       'total_cents': total,
       'status': newStatus,
+      if (carried.isNotEmpty) 'carried_cents': carried.fold<int>(0, (a, c) => a + (c['cents'] as int)),
     });
-    return jsonOk(occurrenceJson(updated, today));
+    return jsonOk({...occurrenceJson(updated, today), 'carried_forward': carried});
+  }
+
+  /// Puts [excess] cents, paid beyond one due, onto the dues after it, oldest
+  /// first: each takes what it still owes and the rest moves on. Each part is
+  /// recorded so that undoing the payment can take it back. Stops when the
+  /// money is used up or a due has no known amount.
+  Future<List<Map<String, Object?>>> _carryForward(
+      Tx tx,
+      String billId,
+      Map<String, Object?> bill,
+      String sourceId,
+      Recurrence rec,
+      DateTime fromDue,
+      int excess,
+      DateTime paidDate,
+      String by) async {
+    final applied = <Map<String, Object?>>[];
+    var left = excess;
+    var cursor = fromDue;
+    for (var i = 0; i < 24 && left > 0; i++) {
+      cursor = rec.advance(cursor);
+      await tx.execute('''
+        INSERT INTO bill_occurrences(bill_id, period_start, period_end, due_date, expected_amount_cents, status)
+        VALUES (@b,@ps,@pe,@due,@exp,'upcoming')
+        ON CONFLICT (bill_id, due_date) DO NOTHING
+      ''', {
+        'b': billId,
+        'ps': cursor,
+        'pe': cursor,
+        'due': cursor,
+        'exp': asInt(bill['expected_amount_cents']),
+      });
+      final occ = await tx.queryOne(
+          'SELECT * FROM bill_occurrences WHERE bill_id=@b AND due_date=@d FOR UPDATE',
+          {'b': billId, 'd': cursor});
+      if (occ == null || occ['status'] == 'paid') continue;
+      final exp = asInt(occ['expected_amount_cents']) ?? asInt(bill['expected_amount_cents']);
+      if (exp == null) break;
+      final had = asInt(occ['paid_amount_cents']) ?? 0;
+      final owed = exp - had;
+      if (owed <= 0) continue;
+      final take = left < owed ? left : owed;
+      final status = had + take >= exp ? 'paid' : 'partial';
+      final id = occ['id'].toString();
+      await tx.execute('''
+        UPDATE bill_occurrences SET paid_amount_cents=@amt, paid_at=@date, status=@st, paid_by=@by
+        WHERE id=@id
+      ''', {'amt': had + take, 'date': paidDate, 'st': status, 'by': by, 'id': id});
+      await tx.execute('''
+        INSERT INTO occurrence_carries(source_id, target_id, cents) VALUES (@s::uuid, @t::uuid, @c)
+        ON CONFLICT (source_id, target_id) DO UPDATE SET cents = occurrence_carries.cents + @c
+      ''', {'s': sourceId, 't': id, 'c': take});
+      if (status == 'paid') {
+        await tx.execute('''
+          UPDATE reminders SET status='done', completed_by=@by, completed_at=now()
+          WHERE bill_occurrence_id=@o AND status<>'done'
+        ''', {'o': id, 'by': by});
+      }
+      applied.add({'due_date': isoDate(cursor), 'cents': take, 'status': status});
+      left -= take;
+    }
+    return applied;
+  }
+
+  /// Takes back what [sourceId]'s overpayment put on later dues.
+  Future<void> _undoCarries(Tx tx, String sourceId) async {
+    final rows = await tx.query('''
+      SELECT c.target_id, c.cents, o.paid_amount_cents, o.expected_amount_cents, o.manual
+      FROM occurrence_carries c JOIN bill_occurrences o ON o.id = c.target_id
+      WHERE c.source_id=@s::uuid
+    ''', {'s': sourceId});
+    for (final r in rows) {
+      final left = (asInt(r['paid_amount_cents']) ?? 0) - (asInt(r['cents']) ?? 0);
+      final id = r['target_id'].toString();
+      if (left <= 0) {
+        await tx.execute('''
+          UPDATE bill_occurrences SET paid_amount_cents=NULL, paid_at=NULL, status='upcoming',
+            payment_method=NULL, reference=NULL, note=NULL, units=NULL, paid_by=NULL
+          WHERE id=@id::uuid
+        ''', {'id': id});
+      } else {
+        await tx.execute(
+            "UPDATE bill_occurrences SET paid_amount_cents=@a, status='partial' WHERE id=@id::uuid",
+            {'a': left, 'id': id});
+      }
+    }
+    await tx.execute('DELETE FROM occurrence_carries WHERE source_id=@s::uuid', {'s': sourceId});
   }
 
   /// POST /bills/{id}/payments — a payment made earlier, including before the
@@ -466,6 +562,12 @@ class BillsHandler {
         await auth.memberRole(hid, user.id) != 'admin') {
       throw ApiException.forbidden('only the person who paid or an admin can undo this');
     }
+    // What this payment carried onto later dues goes back off them first.
+    await db.transaction<void>((tx) async {
+      await _undoCarries(tx, occId);
+      // Money that was carried here is no longer tracked once this is undone.
+      await tx.execute('DELETE FROM occurrence_carries WHERE target_id=@t::uuid', {'t': occId});
+    });
     if (occ['manual'] == true) {
       final files = await db.query(
           'SELECT storage_path FROM receipt_files WHERE bill_occurrence_id=@o', {'o': occId});
