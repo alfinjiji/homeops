@@ -234,6 +234,7 @@ class RunnerTest(Tree):
 
         self.outputs, self.codes = {}, {}
         for patch in (mock.patch.object(upkeep, "run", fake_run),
+                      mock.patch.object(upkeep, "SETTLE", 0),
                       mock.patch.object(upkeep, "scan", lambda: setattr(self, "scans", self.scans + 1)),
                       mock.patch.object(upkeep, "free_bytes", side_effect=[100, 350, 350, 350])):
             patch.start()

@@ -60,7 +60,7 @@ void main() {
       db = await PostgresDb.open(dbUrl!);
       await runMigrations(db, 'migrations');
       await db.query('''
-        TRUNCATE audit_events, notification_deliveries, reminders, invites, sessions,
+        TRUNCATE audit_events, notification_deliveries, reminders, invites, sessions, host_jobs,
           household_members, users, households, server_hosts CASCADE
       ''');
       state = await Directory.systemTemp.createTemp('homeops-state-');
@@ -157,6 +157,95 @@ void main() {
       final r = await call('GET', '/server/system', token: admin);
       expect(r.$2['outdated'], true);
       expect(r.$2['specs'], isNull);
+    });
+    group('cleanup', () {
+      Future<(int, Map<String, dynamic>)> clean(Object? actions,
+              {String? token, bool confirm = true}) =>
+          call('POST', '/server/cleanup',
+              token: token ?? admin, body: {'actions': actions, if (confirm) 'confirm': true});
+
+      Future<List<String>> asked() async => [
+            for (final f in requests.listSync().whereType<File>()) f.readAsStringSync()
+          ]..sort();
+
+      setUp(() async {
+        await db.query('TRUNCATE host_jobs');
+        report('system.json', {'schema': 1, 'updated_at': 'x'});
+        for (final f in requests.listSync()) {
+          f.deleteSync(recursive: true);
+        }
+        Directory('${state.path}/results').createSync(recursive: true);
+      });
+
+      test('admins only, with confirmation and known actions', () async {
+        expect((await clean(['logs'], token: member)).$1, 403);
+        expect((await clean(['logs'], confirm: false)).$1, 422);
+        expect((await clean(['rm -rf /'])).$1, 422);
+        expect((await clean(['logs', 7])).$1, 422);
+        expect((await clean([])).$1, 422);
+        expect((await clean('logs')).$1, 422);
+        expect(await asked(), isEmpty);
+      });
+
+      test('writes one request per action and tracks the answer', () async {
+        final r = await clean(['logs', 'docker_leftovers', 'logs']);
+        expect(r.$1, 202);
+        final jobs = r.$2['jobs'] as List;
+        expect(jobs.map((j) => j['action']), ['logs', 'docker_leftovers']);
+        expect(await asked(), ['docker_leftovers', 'logs']);
+        expect(requests.listSync().map((f) => f.uri.pathSegments.last).toSet(),
+            jobs.map((j) => j['id']).toSet());
+        final audit = await db.query("SELECT payload->>'action' AS a FROM audit_events WHERE entity='server_cleanup'");
+        expect(audit.length, 2);
+
+        // The runner answers one of them.
+        final id = jobs.first['id'];
+        File('${state.path}/results/$id.json').writeAsStringSync(
+            jsonEncode({'id': id, 'status': 'succeeded', 'freed_bytes': 1234, 'detail': null}));
+        final s = await call('GET', '/server/system', token: member);
+        final byId = {for (final j in s.$2['jobs'] as List) j['id']: j};
+        expect(byId[id]['status'], 'succeeded');
+        expect(byId[id]['freed_bytes'], 1234);
+        expect(byId[id]['actor'], 'Admin');
+        expect(byId[jobs.last['id']]['status'], 'requested');
+      });
+
+      test('the same action cannot run twice at once', () async {
+        expect((await clean(['logs'])).$1, 202);
+        final again = await clean(['logs', 'packages']);
+        expect(again.$1, 409);
+        // The refused batch did not leave half of itself behind.
+        expect(await asked(), ['logs']);
+        expect((await clean(['packages'])).$1, 202);
+      });
+
+      test('a failed run can be retried, and silence counts as failure', () async {
+        final first = (await clean(['logs'])).$2['jobs'][0]['id'];
+        File('${state.path}/results/$first.json')
+            .writeAsStringSync(jsonEncode({'status': 'failed', 'detail': 'journalctl failed'}));
+        expect((await clean(['logs'])).$1, 202);
+        final s = await call('GET', '/server/system', token: admin);
+        expect((s.$2['jobs'] as List).map((j) => j['status']), ['requested', 'failed']);
+        expect(s.$2['jobs'][1]['detail'], 'journalctl failed');
+
+        await db.query("UPDATE host_jobs SET created_at = now() - interval '20 minutes' WHERE status='requested'");
+        final later = await call('GET', '/server/system', token: admin);
+        final details = [for (final j in later.$2['jobs'] as List) j['detail']];
+        expect([for (final j in later.$2['jobs'] as List) j['status']], ['failed', 'failed']);
+        expect(details, contains(contains('installer')));
+      });
+
+      test('without the scripts the answer is 503', () async {
+        File('${state.path}/system.json').deleteSync();
+        final r = await clean(['logs']);
+        expect((r.$1, r.$2['code']), (503, 'host_script_missing'));
+        report('system.json', {'schema': 1});
+        await requests.delete(recursive: true);
+        final gone = await clean(['logs']);
+        expect((gone.$1, gone.$2['code']), (503, 'host_script_missing'));
+        expect(await db.query("SELECT 1 FROM host_jobs WHERE status='requested'"), isEmpty);
+        requests.createSync();
+      });
     });
   });
 }

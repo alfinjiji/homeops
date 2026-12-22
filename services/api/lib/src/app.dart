@@ -339,6 +339,9 @@ class HomeOpsApp {
         if (seg.length == 2 && seg[1] == 'tasks' && m == 'GET') {
           return system.tasks(req, user);
         }
+        if (seg.length == 2 && seg[1] == 'cleanup' && m == 'POST') {
+          return system.cleanup(req, user);
+        }
         break;
       case 'devices':
         if (seg.length == 2 && seg[1] == 'connection' && m == 'GET') {

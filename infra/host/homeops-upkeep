@@ -470,6 +470,7 @@ def scan():
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 MAX_REQUEST = 64  # bytes: an action name and nothing else
 KEEP_RESULTS = 100
+SETTLE = 1.0  # seconds: lets a request finish being written
 CLEAN_TIMEOUT = 1800
 APT = ("apt-get", "-y", "-o", "DPkg::Lock::Timeout=300")
 
@@ -589,6 +590,8 @@ def clean():
     except OSError:
         return
     ran = False
+    if names:
+        time.sleep(SETTLE)
     try:
         for name in names:
             action = read_request(fd, name)
