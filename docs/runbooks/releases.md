@@ -97,6 +97,24 @@ flutter build apk --release
 Without `key.properties`, release builds fall back to the debug key (CI/dev
 only — such APKs cannot be upgraded in place by a properly signed later build).
 
+### CI signing (why in-app updates failed on Android)
+
+Android installs an APK over an installed app only if both carry the same
+signing certificate. The release workflow used to build with no key, so Gradle
+signed with the debug key of a *fresh runner* every time: v0.7.2, v0.8.0 and
+v0.8.1 each have a different certificate, so the in-app **Update** ended in
+"App not installed" and only uninstall + install worked.
+
+Fix: one permanent key, stored as GitHub Actions secrets
+(`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
+`ANDROID_KEY_PASSWORD`). Create them once with
+`./infra/release/android-signing.sh` (needs `keytool` and `gh auth login`) and
+**back up the keystore it writes**. The release job restores it into
+`key.properties`, warns loudly if the secrets are missing, and prints the
+certificate SHA-256 in the job summary: that value must be identical in every
+release. Phones with an older build need one uninstall + install; every update
+after that works in place.
+
 ## Windows / macOS
 
 Project runners are generated (`apps/homeops/windows`, `apps/homeops/macos`);
