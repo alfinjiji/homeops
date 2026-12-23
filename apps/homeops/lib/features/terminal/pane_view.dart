@@ -187,8 +187,10 @@ class PaneTitleBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final colors = context.colors;
-    final bg = focused ? scheme.primaryContainer : scheme.surfaceContainerHighest;
-    final fg = focused ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
+    // Same neutral chrome for every pane; only a thin accent line and stronger
+    // text mark the focused one, so it never blends into banners above it.
+    final bg = scheme.surfaceContainerHigh;
+    final fg = focused ? scheme.onSurface : scheme.onSurfaceVariant;
     final dot = switch (pane.state) {
       PaneState.live => colors.success,
       PaneState.connecting => colors.warning,
@@ -201,8 +203,17 @@ class PaneTitleBar extends StatelessWidget {
     final small = TextStyle(fontSize: 12, color: fg);
     return Material(
       color: bg,
-      child: SizedBox(
+      child: Container(
         height: height,
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(
+              color: focused ? scheme.primary : Colors.transparent,
+              width: 2,
+            ),
+            bottom: BorderSide(color: scheme.outlineVariant, width: 1),
+          ),
+        ),
         child: Row(
           children: [
             Builder(
