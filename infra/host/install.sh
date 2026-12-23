@@ -16,11 +16,11 @@ group=homeops-read
 # The API container joins this group to read the reports. If you change it, set
 # HOMEOPS_GID to the same number in infra/.env.
 gid=${HOMEOPS_GID:-7420}
-services=(homeops-hostinfo homeops-report homeops-scan homeops-clean)  # removed by --remove
+services=(homeops-hostinfo homeops-report homeops-scan homeops-clean homeops-update)  # removed by --remove
 timers=(homeops-hostinfo.timer homeops-report.timer homeops-scan.timer)
 
 if [[ ${1:-} == --remove ]]; then
-  systemctl disable --now "${timers[@]}" homeops-clean.path 2>/dev/null || true
+  systemctl disable --now "${timers[@]}" homeops-clean.path homeops-update.path 2>/dev/null || true
   for s in "${services[@]}"; do
     rm -f "/etc/systemd/system/$s".{service,timer,path}
   done
@@ -46,17 +46,35 @@ cat > /etc/tmpfiles.d/homeops.conf <<CONF
 d /var/lib/homeops 0755 root root -
 d /var/lib/homeops/requests 0730 root $group -
 d /var/lib/homeops/results 0755 root root -
+d /var/lib/homeops/update-requests 0730 root $group -
 CONF
 systemd-tmpfiles --create /etc/tmpfiles.d/homeops.conf
 
 install -d -m 755 /usr/local/lib/homeops
-install -m 755 "$here/homeops-hostinfo" "$here/homeops-upkeep" /usr/local/lib/homeops/
+install -m 755 "$here/homeops-hostinfo" "$here/homeops-upkeep" "$here/homeops-update" /usr/local/lib/homeops/
+
+# Where the repository lives, so the app's "Update" button knows what to pull.
+# $here is <repo>/infra/host; remote and branch are whatever it tracks now.
+repo=$(cd "$here/../.." && pwd)
+if [[ -d $repo/.git ]]; then
+  branch=$(git -c safe.directory="$repo" -C "$repo" rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)
+  [[ $branch == HEAD ]] && branch=main
+  printf '{"repo": "%s", "branch": "%s", "remote": "origin"}\n' "$repo" "$branch" \
+    > /usr/local/lib/homeops/update.json
+  chmod 644 /usr/local/lib/homeops/update.json
+  # Tells the app the updater is installed, and which folder and branch it uses.
+  printf '{"schema": 1, "repo": "%s", "branch": "%s"}\n' "$repo" "$branch" > /var/lib/homeops/update-helper.json
+  chmod 644 /var/lib/homeops/update-helper.json
+else
+  echo "note: $repo is not a git checkout, so updating from the app is off"
+fi
 for s in homeops-hostinfo homeops-report homeops-scan; do
   install -m 644 "$here/$s".{service,timer} /etc/systemd/system/
 done
-install -m 644 "$here"/homeops-clean.{service,path} /etc/systemd/system/
+install -m 644 "$here"/homeops-clean.{service,path} "$here"/homeops-update.{service,path} \
+  /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now "${timers[@]}" homeops-clean.path
+systemctl enable --now "${timers[@]}" homeops-clean.path homeops-update.path
 for s in homeops-hostinfo homeops-report homeops-scan; do
   # The drive scan can take minutes; do not wait for it.
   systemctl start --no-block "$s.service"

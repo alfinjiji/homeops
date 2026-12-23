@@ -20,6 +20,7 @@ import 'security.dart';
 import 'usage.dart';
 import 'server_handler.dart';
 import 'storage.dart';
+import 'server_update.dart';
 import 'system.dart';
 import 'terminal.dart';
 
@@ -42,6 +43,7 @@ class HomeOpsApp {
   final UsageHandler usage;
   final StorageHandler storage;
   final SystemHandler system;
+  final ServerUpdateHandler serverUpdate;
   final TerminalHandler terminal;
 
   HomeOpsApp(Config config, Db db,
@@ -72,6 +74,7 @@ class HomeOpsApp {
         media = MediaHandler(db, config, AuthService(db, config)),
         hostHealth = HostHealthHandler(db, config, AuthService(db, config), processes),
         system = SystemHandler(db, config, AuthService(db, config), processes),
+        serverUpdate = ServerUpdateHandler(db, config, AuthService(db, config)),
         terminal = TerminalHandler(db, config, AuthService(db, config),
             backend: terminalBackend, limits: terminalLimits),
         usage = UsageHandler(db, AuthService(db, config)),
@@ -362,6 +365,12 @@ class HomeOpsApp {
         }
         if (seg.length == 2 && seg[1] == 'cleanup' && m == 'POST') {
           return system.cleanup(req, user);
+        }
+        if (seg.length == 2 && seg[1] == 'update' && m == 'GET') {
+          return serverUpdate.read(req, user);
+        }
+        if (seg.length == 2 && seg[1] == 'update' && m == 'POST') {
+          return serverUpdate.request(req, user);
         }
         if (seg.length == 3 && seg[1] == 'terminal' && seg[2] == 'tickets' && m == 'POST') {
           return terminal.ticket(req, user);

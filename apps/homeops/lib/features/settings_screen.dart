@@ -45,6 +45,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.initState();
     _urlCtrl.text = widget.api.baseUrl;
     _load();
+    _suggestAway();
+  }
+
+  /// True when the away field was filled in from the server rather than typed.
+  bool _awaySuggested = false;
+
+  /// The server knows its own private-network (Tailscale) name, so offer it as
+  /// the away address instead of an empty box. Nothing is saved until the user
+  /// taps Save, and a saved or typed address is never replaced.
+  Future<void> _suggestAway() async {
+    if (widget.onAwayUrlChanged == null || _awayCtrl.text.trim().isNotEmpty) return;
+    try {
+      final host = (await widget.api.getConnectionInfo()).tailnetHost.trim();
+      if (!mounted || host.isEmpty || host.contains('<') || _awayCtrl.text.trim().isNotEmpty) {
+        return;
+      }
+      setState(() {
+        _awayCtrl.text = 'https://$host';
+        _awaySuggested = true;
+      });
+    } catch (_) {
+      // Offline, or an older server: leave the field empty.
+    }
   }
 
   void _load() {
@@ -264,11 +287,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         prefixIcon: Icon(Icons.public),
                       ),
                       keyboardType: TextInputType.url,
+                      onChanged: (_) {
+                        if (_awaySuggested) setState(() => _awaySuggested = false);
+                      },
                       onSubmitted: (_) => _saveAway(),
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Used when your home address does not answer. Leave empty to let the server tell the app. Works with the Tailscale app turned on.',
+                      _awaySuggested
+                          ? 'Filled in from your server’s Tailscale name. Tap Save to keep it. Works with the Tailscale app turned on.'
+                          : 'Used when your home address does not answer. Leave empty to let the server tell the app. Works with the Tailscale app turned on.',
                       style: context.caption,
                     ),
                     const SizedBox(height: 12),

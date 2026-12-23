@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:xterm/xterm.dart';
 
 import '../../src/theme.dart';
+import 'cell_fit.dart';
 import 'pane_session.dart';
 import 'terminal_look.dart';
 import 'workspace.dart';
@@ -96,21 +97,25 @@ class PaneView extends StatelessWidget {
                         controller: pane.scroll,
                         thickness: 6,
                         radius: const Radius.circular(3),
-                        child: TerminalView(
-                          pane.terminal,
-                          controller: pane.controller,
-                          focusNode: pane.focus,
-                          scrollController: pane.scroll,
-                          autofocus: focused,
-                          readOnly: !pane.live,
-                          theme: theme,
-                          textStyle: terminalStyle(workspace.fontSize),
+                        child: CellFit(
+                          style: terminalStyle(workspace.fontSize),
                           padding: const EdgeInsets.fromLTRB(8, 6, 12, 6),
-                          shortcuts:
-                              terminalShortcuts(Theme.of(context).platform),
-                          onKeyEvent: onKey,
-                          onSecondaryTapDown: (d, _) =>
-                              onMenu(pane, d.globalPosition),
+                          builder: (padding) => TerminalView(
+                            pane.terminal,
+                            controller: pane.controller,
+                            focusNode: pane.focus,
+                            scrollController: pane.scroll,
+                            autofocus: focused,
+                            readOnly: !pane.live,
+                            theme: theme,
+                            textStyle: terminalStyle(workspace.fontSize),
+                            padding: padding,
+                            shortcuts:
+                                terminalShortcuts(Theme.of(context).platform),
+                            onKeyEvent: onKey,
+                            onSecondaryTapDown: (d, _) =>
+                                onMenu(pane, d.globalPosition),
+                          ),
                         ),
                       ),
                     ),

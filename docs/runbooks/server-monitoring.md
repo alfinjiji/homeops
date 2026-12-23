@@ -14,6 +14,10 @@ sudo ./host/install.sh                # sudo ./host/install.sh --remove
 ./web/fetch-web.sh                    # if you use the web app
 ```
 
+Since 0.8.0 the same installer sets up the in-app updater; see
+[server-updates.md](server-updates.md), after which updating is a button in
+**Server → Updates**.
+
 `install.sh` copies the scripts to `/usr/local/lib/homeops`, so run it again
 after an upgrade that changes `infra/host/`. The app says so when the files are
 out of date. It creates the group `homeops-read` (GID 7420) that the API

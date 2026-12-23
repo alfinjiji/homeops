@@ -1,0 +1,494 @@
+#!/usr/bin/env python3
+"""Updates this HomeOps server when an admin asks for it in the app.
+
+  homeops-update run    carry out the requests in update-requests/
+
+The app can only ask for a fixed action by name (see ACTIONS), never pass a
+path or an argument:
+
+  check      fetch the repository and write what would change -> update-check.json
+  apply      fast-forward to the latest commit, refresh the host scripts, rebuild
+             and restart the stack, and go back by itself if it does not come up
+  rollback   return to the commit the last update started from
+
+Progress of the run in hand is written to update-status.json after every step,
+so the app can show it (the API container restarts in the middle of an update).
+Finished runs are kept in update-history.json.
+
+Installed by infra/host/install.sh, which also records where the repository is
+(/usr/local/lib/homeops/update.json). Everything runs as root, exactly as if an
+admin had typed `git pull && sudo ./infra/host/install.sh && docker compose up
+-d --build` on the server.
+"""
+
+import grp
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+
+SCHEMA = 1
+STATE_DIR = os.environ.get("HOMEOPS_STATE_DIR", "/var/lib/homeops")
+CONFIG = os.environ.get("HOMEOPS_UPDATE_CONFIG", "/usr/local/lib/homeops/update.json")
+GROUP = "homeops-read"
+UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+SHA = re.compile(r"^[0-9a-f]{40}$")
+MAX_REQUEST = 64
+SETTLE = 1.0
+KEEP_HISTORY = 10
+MAX_COMMITS = 20
+GIT_TIMEOUT = 180
+BUILD_TIMEOUT = 5400  # a Pentium with 1.7 GB of memory builds slowly
+UP_TIMEOUT = 600
+HEALTH_WAIT = 180  # seconds for the API to report healthy after a restart
+STALE_AFTER = 4 * 3600  # a "running" status older than this is a crashed run
+ACTIONS = ("check", "apply", "rollback")
+
+
+class Failed(Exception):
+    pass
+
+
+def now_iso():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def load_config():
+    try:
+        with open(CONFIG) as f:
+            c = json.load(f)
+    except (OSError, ValueError):
+        raise Failed("The updater is not set up. Run the installer on the server again.")
+    repo = c.get("repo")
+    if not isinstance(repo, str) or not os.path.isdir(os.path.join(repo, ".git")):
+        raise Failed("The HomeOps folder recorded at install time is gone.")
+    return {"repo": repo, "branch": c.get("branch") or "main", "remote": c.get("remote") or "origin"}
+
+
+# --- files ----------------------------------------------------------------
+
+
+def group_id():
+    try:
+        return grp.getgrnam(GROUP).gr_gid
+    except KeyError:
+        return None
+
+
+def save(name, data):
+    """Writes atomically, readable by root and the API's group only."""
+    fd, tmp = tempfile.mkstemp(dir=STATE_DIR)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f)
+    gid = group_id()
+    if gid is not None and os.geteuid() == 0:
+        os.chown(tmp, 0, gid)
+    os.chmod(tmp, 0o640)
+    os.replace(tmp, os.path.join(STATE_DIR, name))
+
+
+def load(name):
+    try:
+        with open(os.path.join(STATE_DIR, name)) as f:
+            data = json.load(f)
+        return data if isinstance(data, (dict, list)) else None
+    except (OSError, ValueError):
+        return None
+
+
+# --- commands ---------------------------------------------------------------
+
+
+def docker_config_dir():
+    """The docker CLI wants to write under $HOME; give it a place that works."""
+    for base in (os.environ.get("RUNTIME_DIRECTORY"), STATE_DIR, tempfile.gettempdir()):
+        if not base:
+            continue
+        d = os.path.join(base.split(":")[0], "docker-config")
+        try:
+            os.makedirs(d, mode=0o700, exist_ok=True)
+            return d
+        except OSError:
+            continue
+    return "/tmp"
+
+
+def run(*cmd, cwd=None, timeout=60, env=None):
+    """The finished process, or None when the tool is missing or hangs."""
+    e = dict(os.environ if env is None else env, LC_ALL="C", DEBIAN_FRONTEND="noninteractive",
+             GIT_TERMINAL_PROMPT="0")
+    if cmd and cmd[0] == "docker":
+        e.setdefault("DOCKER_CONFIG", docker_config_dir())
+    try:
+        return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="replace",
+                              timeout=timeout, env=e)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def tail(r, n=400):
+    return ((r.stderr or "") + (r.stdout or "")).strip()[-n:] if r is not None else ""
+
+
+def must(*cmd, cwd=None, timeout=60, what=None):
+    r = run(*cmd, cwd=cwd, timeout=timeout)
+    if r is None:
+        raise Failed(f"{what or cmd[0]}: the command is missing or took too long")
+    if r.returncode != 0:
+        raise Failed(f"{what or cmd[0]} failed: {tail(r)}" if tail(r) else f"{what or cmd[0]} failed")
+    return r.stdout
+
+
+class Repo:
+    def __init__(self, conf):
+        self.path = conf["repo"]
+        self.branch = conf["branch"]
+        self.remote = conf["remote"]
+        self.ref = f"{self.remote}/{self.branch}"
+
+    def git(self, *args, timeout=GIT_TIMEOUT, what=None):
+        # root runs git on a folder another user owns: say that is fine.
+        return must("git", "-c", f"safe.directory={self.path}", "-C", self.path, *args,
+                    timeout=timeout, what=what or f"git {args[0]}")
+
+    def head(self):
+        return self.git("rev-parse", "HEAD").strip()
+
+    def fetch(self):
+        self.git("fetch", "--prune", self.remote, self.branch, what="Fetching the latest version")
+
+    def dirty(self):
+        out = self.git("status", "--porcelain", "--untracked-files=no")
+        return [line[3:] for line in out.splitlines()][:10]
+
+    def version(self, rev=None):
+        """The app version from pubspec.yaml, at [rev] or in the working tree."""
+        try:
+            if rev:
+                text = self.git("show", f"{rev}:apps/homeops/pubspec.yaml")
+            else:
+                with open(os.path.join(self.path, "apps/homeops/pubspec.yaml")) as f:
+                    text = f.read()
+        except (Failed, OSError):
+            return None
+        m = re.search(r"^version:\s*(\S+)", text, re.M)
+        return m.group(1) if m else None
+
+    def commits(self, rng):
+        out = self.git("log", "--no-merges", f"--max-count={MAX_COMMITS}",
+                       "--format=%H%x1f%s%x1f%cI", rng)
+        rows = []
+        for line in out.splitlines():
+            parts = line.split("\x1f")
+            if len(parts) == 3:
+                rows.append({"sha": parts[0][:10], "subject": parts[1][:140], "date": parts[2]})
+        return rows
+
+    def counts(self):
+        """(commits only here, commits only upstream)"""
+        a, b = self.git("rev-list", "--left-right", "--count", f"HEAD...{self.ref}").split()
+        return int(a), int(b)
+
+
+# --- check ------------------------------------------------------------------
+
+
+def check(conf):
+    repo = Repo(conf)
+    result = {"schema": SCHEMA, "checked_at": now_iso(), "branch": repo.branch, "error": None}
+    try:
+        repo.fetch()
+        ahead, behind = repo.counts()
+        head = repo.head()
+        latest = repo.git("rev-parse", repo.ref).strip()
+        result.update(
+            current={"sha": head[:10], "version": repo.version()},
+            latest={"sha": latest[:10], "version": repo.version(latest)},
+            behind=behind, ahead=ahead,
+            commits=repo.commits(f"HEAD..{repo.ref}") if behind else [],
+            local_changes=repo.dirty(),
+        )
+    except Failed as e:
+        result["error"] = str(e)
+    save("update-check.json", result)
+    return result
+
+
+# --- apply / rollback ---------------------------------------------------------
+
+APPLY_STEPS = [
+    ("fetch", "Download the new version"),
+    ("switch", "Switch to it"),
+    ("scripts", "Refresh the server scripts"),
+    ("build", "Build the new images (the slow part)"),
+    ("restart", "Restart HomeOps"),
+    ("health", "Check it came up"),
+]
+ROLLBACK_STEPS = [
+    ("switch", "Go back to the previous version"),
+    ("scripts", "Refresh the server scripts"),
+    ("build", "Rebuild the previous images"),
+    ("restart", "Restart HomeOps"),
+    ("health", "Check it came up"),
+]
+
+
+class Status:
+    """update-status.json: the run in hand, rewritten after every step."""
+
+    def __init__(self, rid, action, steps, repo):
+        self.data = {
+            "schema": SCHEMA, "id": rid, "action": action, "state": "running",
+            "started_at": now_iso(), "finished_at": None, "error": None, "note": None,
+            "from": None, "to": None, "rolled_back": False,
+            "steps": [{"key": k, "label": label, "state": "pending", "detail": None}
+                      for k, label in steps],
+        }
+        self.repo = repo
+        self.flush()
+
+    def flush(self):
+        save("update-status.json", self.data)
+
+    def step(self, key, state, detail=None):
+        for s in self.data["steps"]:
+            if s["key"] == key:
+                s["state"] = state
+                if detail is not None:
+                    s["detail"] = detail[:300]
+        self.flush()
+
+    def finish(self, state, error=None, note=None):
+        self.data.update(state=state, error=error, note=note, finished_at=now_iso())
+        self.flush()
+        history = load("update-history.json")
+        history = history if isinstance(history, list) else []
+        entry = {k: self.data[k] for k in ("id", "action", "state", "started_at", "finished_at",
+                                          "error", "note", "from", "to", "rolled_back")}
+        save("update-history.json", ([entry] + history)[:KEEP_HISTORY])
+
+
+def compose(repo, *args, timeout=UP_TIMEOUT, what=None):
+    return must("docker", "compose", *args, cwd=os.path.join(repo.path, "infra"),
+                timeout=timeout, what=what or f"docker compose {args[0]}")
+
+
+def install_scripts(repo):
+    script = os.path.join(repo.path, "infra", "host", "install.sh")
+    if not os.path.isfile(script):
+        return
+    must("bash", script, timeout=600, what="Refreshing the server scripts")
+
+
+def wait_healthy(repo, seconds=HEALTH_WAIT):
+    """True once the api container reports healthy."""
+    end = time.monotonic() + seconds
+    while True:
+        r = run("docker", "compose", "ps", "api", "--format", "{{.Health}}",
+                cwd=os.path.join(repo.path, "infra"), timeout=60)
+        if r is not None and r.returncode == 0 and r.stdout.strip() == "healthy":
+            return True
+        if time.monotonic() >= end:
+            return False
+        time.sleep(3)
+
+
+def rebuild(repo, status):
+    status.step("scripts", "running")
+    install_scripts(repo)
+    status.step("scripts", "done")
+    status.step("build", "running")
+    compose(repo, "build", timeout=BUILD_TIMEOUT, what="Building the images")
+    status.step("build", "done")
+    status.step("restart", "running")
+    compose(repo, "up", "-d", "--remove-orphans", what="Restarting HomeOps")
+    status.step("restart", "done")
+    status.step("health", "running")
+    if not wait_healthy(repo):
+        raise Failed("HomeOps did not report healthy after the restart.")
+    status.step("health", "done")
+
+
+def apply(conf, rid):
+    repo = Repo(conf)
+    status = Status(rid, "apply", APPLY_STEPS, repo)
+    previous = None
+    try:
+        previous = repo.head()
+        status.data["from"] = previous[:10]
+        status.step("fetch", "running")
+        repo.fetch()
+        status.step("fetch", "done")
+
+        status.step("switch", "running")
+        changes = repo.dirty()
+        if changes:
+            raise Failed("The server's HomeOps folder has uncommitted changes (" +
+                         ", ".join(changes[:3]) + "). Commit or discard them, then try again.")
+        ahead, behind = repo.counts()
+        if ahead:
+            raise Failed("This server has commits that are not on the remote, so it cannot "
+                         "fast-forward. Sort that out on the server first.")
+        if not behind:
+            status.step("switch", "done", "Already on the latest version.")
+            status.finish("succeeded", note="Already up to date.")
+            return
+        repo.git("merge", "--ff-only", repo.ref, what="Switching to the new version")
+        status.data["to"] = repo.head()[:10]
+        status.step("switch", "done", f"{previous[:10]} → {status.data['to']}")
+
+        try:
+            rebuild(repo, status)
+        except Failed as first:
+            failed_key = next((s["key"] for s in status.data["steps"] if s["state"] == "running"), None)
+            if failed_key:
+                status.step(failed_key, "failed", str(first))
+            # The old code is still in the old images on disk, and `up` only
+            # replaces containers whose image changed: put the old code back
+            # and bring the stack up on it.
+            try:
+                repo.git("reset", "--hard", previous, what="Going back to the previous version")
+                install_scripts(repo)
+                compose(repo, "build", timeout=BUILD_TIMEOUT, what="Rebuilding the previous version")
+                compose(repo, "up", "-d", "--remove-orphans", what="Restarting the previous version")
+                status.data["rolled_back"] = wait_healthy(repo)
+            except Failed:
+                status.data["rolled_back"] = False
+            status.finish("failed", error=str(first),
+                          note="Went back to the previous version." if status.data["rolled_back"]
+                          else "Going back did not work either. Check the server.")
+            return
+        status.finish("succeeded")
+    except Failed as e:
+        for s in status.data["steps"]:
+            if s["state"] == "running":
+                status.step(s["key"], "failed", str(e))
+        status.finish("failed", error=str(e))
+
+
+def rollback(conf, rid):
+    repo = Repo(conf)
+    status = Status(rid, "rollback", ROLLBACK_STEPS, repo)
+    try:
+        status.data["from"] = repo.head()[:10]
+        history = load("update-history.json") or []
+        target = None
+        for h in history:
+            if h.get("action") == "apply" and h.get("state") == "succeeded" and h.get("from") \
+                    and h.get("to"):
+                target = h["from"]
+                break
+        if not target or not re.match(r"^[0-9a-f]{7,40}$", target):
+            raise Failed("There is no earlier version recorded to go back to.")
+        status.step("switch", "running")
+        if repo.dirty():
+            raise Failed("The server's HomeOps folder has uncommitted changes.")
+        repo.git("rev-parse", "--verify", f"{target}^{{commit}}", what="Finding the previous version")
+        repo.git("reset", "--hard", target, what="Going back to the previous version")
+        status.data["to"] = repo.head()[:10]
+        status.step("switch", "done", f"→ {status.data['to']}")
+        rebuild(repo, status)
+        status.finish("succeeded")
+    except Failed as e:
+        for s in status.data["steps"]:
+            if s["state"] == "running":
+                status.step(s["key"], "failed", str(e))
+        status.finish("failed", error=str(e))
+
+
+# --- requests -----------------------------------------------------------------
+
+
+def read_request(folder_fd, name):
+    """The action named by one request, or None when it is not acceptable.
+    Opening never follows a link, so a swapped-in symlink reads as refused."""
+    if not UUID.match(name):
+        return None
+    try:
+        st = os.stat(name, dir_fd=folder_fd, follow_symlinks=False)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_REQUEST:
+            return None
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder_fd)
+    except OSError:
+        return None
+    with os.fdopen(fd) as f:
+        try:
+            action = f.read(MAX_REQUEST + 1).strip()
+        except (OSError, UnicodeDecodeError):
+            return None
+    return action if action in ACTIONS else None
+
+
+def discard(folder, name):
+    try:
+        os.unlink(os.path.join(folder, name))
+    except OSError:
+        pass
+
+
+def refuse(rid, action, why):
+    """Leaves a finished status so the app is not left waiting."""
+    status = Status(rid, action or "unknown", [], None)
+    status.finish("failed", error=why)
+
+
+def recover():
+    """A run that was cut off (power loss, reboot) must not read as running."""
+    status = load("update-status.json")
+    if isinstance(status, dict) and status.get("state") == "running":
+        status["state"] = "failed"
+        status["error"] = "The server restarted before this finished."
+        status["finished_at"] = now_iso()
+        save("update-status.json", status)
+
+
+def handle():
+    recover()
+    folder = os.path.join(STATE_DIR, "update-requests")
+    try:
+        names = sorted(os.listdir(folder))
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        return
+    if names:
+        time.sleep(SETTLE)
+    try:
+        for name in names:
+            action = read_request(fd, name)
+            discard(folder, name)
+            if not UUID.match(name):
+                continue
+            if action is None:
+                refuse(name, None, "request refused")
+                continue
+            try:
+                conf = load_config()
+            except Failed as e:
+                refuse(name, action, str(e))
+                continue
+            if action == "check":
+                check(conf)
+            elif action == "apply":
+                apply(conf, name)
+            else:
+                rollback(conf, name)
+    finally:
+        os.close(fd)
+
+
+COMMANDS = {"run": handle}
+
+
+def main(argv):
+    if len(argv) != 2 or argv[1] not in COMMANDS:
+        sys.exit(f"usage: {argv[0]} {'|'.join(COMMANDS)}")
+    COMMANDS[argv[1]]()
+
+
+if __name__ == "__main__":
+    main(sys.argv)
