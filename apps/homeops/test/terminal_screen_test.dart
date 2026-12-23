@@ -345,13 +345,15 @@ void main() {
         expect(p.size.value, (p.terminal.viewWidth, p.terminal.viewHeight));
         expect(find.text('${p.size.value.$1}×${p.size.value.$2}'), findsWidgets);
       }
-      // The focused pane is the one in the accent colour.
-      Color? bar(int i) => tester
-          .widget<Material>(find.descendant(
-              of: find.byType(PaneTitleBar).at(i), matching: find.byType(Material)).first)
-          .color;
+      // The focused pane is the one with the accent line on top.
+      Color? top(int i) {
+        final box = tester.widget<Container>(find.descendant(
+            of: find.byType(PaneTitleBar).at(i), matching: find.byType(Container)).first);
+        return ((box.decoration as BoxDecoration).border as Border).top.color;
+      }
       final focusedIndex = ws.tab!.panes.toList().indexOf(ws.focused!);
-      expect(bar(focusedIndex), isNot(bar(1 - focusedIndex)));
+      expect(top(focusedIndex), isNot(Colors.transparent));
+      expect(top(1 - focusedIndex), Colors.transparent);
 
       await tester.tap(find.byTooltip('Close pane (Ctrl+Shift+W)').at(1));
       await _pump(tester);
