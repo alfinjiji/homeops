@@ -13,6 +13,7 @@ import 'network_view.dart';
 import 'storage_view.dart';
 import 'system_view.dart';
 import 'tasks_view.dart';
+import 'updates_view.dart';
 import 'usage_view.dart';
 
 class _ServerData {
@@ -337,6 +338,7 @@ class ServerScreen extends StatelessWidget {
       ('Health', HealthView(api: api)),
       ('System', SystemView(api: api)),
       ('Network', NetworkView(api: api)),
+      if (admin) ('Updates', UpdatesView(api: api)),
       if (admin) ('Tasks', TasksView(api: api)),
       ('Services', ServicesView(api: api)),
       ('Usage', UsageView(api: api)),

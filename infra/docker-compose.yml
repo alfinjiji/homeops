@@ -66,6 +66,7 @@ services:
       # folders are empty until install.sh has run).
       - /var/lib/homeops:/host/homeops:ro
       - /var/lib/homeops/requests:/host/homeops-requests
+      - /var/lib/homeops/update-requests:/host/homeops-update-requests
     group_add:
       # The host group that may read the reports (see infra/host/install.sh).
       - "${HOMEOPS_GID:-7420}"

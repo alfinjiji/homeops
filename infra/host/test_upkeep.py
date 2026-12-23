@@ -212,6 +212,24 @@ class ScanTest(Tree):
             self.assertEqual([a["key"] for a in upkeep.advice()], ["unallocated", "swap"])
 
 
+class DockerConfigTest(Tree):
+    def test_docker_runs_with_a_writable_config_folder(self):
+        seen = {}
+
+        def fake(cmd, **kw):
+            seen["env"] = kw["env"]
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with mock.patch.dict(os.environ, {"HOME": "/nonexistent-readonly"}, clear=False), \
+                mock.patch.dict(os.environ, {}, clear=False), \
+                mock.patch.object(upkeep.subprocess, "run", side_effect=fake):
+            os.environ.pop("DOCKER_CONFIG", None)
+            upkeep.run("docker", "image", "prune", "-f")
+        config = seen["env"]["DOCKER_CONFIG"]
+        self.assertTrue(os.path.isdir(config))
+        self.assertTrue(config.startswith(self.state))
+
+
 class RunnerTest(Tree):
     ID = "0b1f6a3e-0000-4000-8000-000000000001"
 

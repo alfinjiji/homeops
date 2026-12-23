@@ -12,3 +12,6 @@ IOSchedulingClass=idle
 ProtectHome=true
 PrivateTmp=true
 NoNewPrivileges=true
+# A writable place for the docker CLI settings (it would use /root/.docker).
+RuntimeDirectory=homeops-clean
+Environment=DOCKER_CONFIG=/run/homeops-clean/docker-config

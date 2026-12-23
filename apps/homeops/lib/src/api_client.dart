@@ -839,6 +839,24 @@ class ApiClient {
     await _request('POST', '/server/cleanup', body: {'actions': actions, 'confirm': true});
   }
 
+  Future<UpdateInfo> getServerUpdate() async {
+    try {
+      return UpdateInfo.fromJson(await _request('GET', '/server/update'));
+    } on ApiException catch (e) {
+      if (e.status == 404) return const UpdateInfo(supported: false);
+      rethrow;
+    }
+  }
+
+  /// Asks the host updater to `check`, `apply` or `rollback`. Returns the id of
+  /// the run (the updater's status carries the same id). 409 when one is
+  /// already running.
+  Future<String> requestServerUpdate(String action) async {
+    final j = await _request('POST', '/server/update',
+        body: {'action': action, if (action != 'check') 'confirm': true});
+    return (j['id'] ?? '').toString();
+  }
+
   /// A single-use pass for the terminal's WebSocket (admins only).
   Future<String> createTerminalTicket() async =>
       (await _request('POST', '/server/terminal/tickets'))['ticket'] as String;

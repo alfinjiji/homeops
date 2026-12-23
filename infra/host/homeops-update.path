@@ -1,0 +1,8 @@
+[Unit]
+Description=Run HomeOps updates when the app asks for one
+
+[Path]
+DirectoryNotEmpty=/var/lib/homeops/update-requests
+
+[Install]
+WantedBy=multi-user.target

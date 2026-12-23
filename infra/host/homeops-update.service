@@ -1,0 +1,19 @@
+[Unit]
+Description=HomeOps update (fetch, rebuild and restart when an admin asks in the app)
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/homeops/homeops-update run
+# A first rebuild on a small machine can take most of an hour.
+TimeoutStartSec=2h
+Nice=10
+IOSchedulingClass=idle
+# It runs git in the HomeOps folder (often under /home) and rebuilds the stack,
+# so unlike the cleanup it cannot hide home folders. It still cannot gain rights.
+PrivateTmp=true
+NoNewPrivileges=true
+# A writable place for the docker CLI settings.
+RuntimeDirectory=homeops-update
+Environment=DOCKER_CONFIG=/run/homeops-update/docker-config
