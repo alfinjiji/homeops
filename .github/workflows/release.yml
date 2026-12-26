@@ -119,11 +119,42 @@ jobs:
           gomobile bind -target=android/arm64 -androidapi 24 -ldflags="-s -w" \
             -o ../../apps/homeops/android/app/libs/homeopsnet.aar ./mobile
           ls -la ../../apps/homeops/android/app/libs
+      # Android only upgrades an app in place when the new APK is signed by the
+      # same key as the installed one. Without these secrets the build falls
+      # back to a debug key that CI generates fresh on every run, so every
+      # release gets a different signature and "Update" fails on phones
+      # ("App not installed"). Create them once: infra/release/android-signing.sh
+      - name: Restore the release signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$STORE_PASSWORD" ]; then
+            echo "::warning title=APK is debug-signed::ANDROID_KEYSTORE_* secrets are missing, so this APK is signed with a throwaway key and will NOT update an installed copy. Run infra/release/android-signing.sh once."
+            exit 0
+          fi
+          ks="$RUNNER_TEMP/homeops-release.keystore"
+          echo "$KEYSTORE_B64" | base64 -d > "$ks"
+          {
+            echo "storeFile=$ks"
+            echo "storePassword=$STORE_PASSWORD"
+            echo "keyAlias=${KEY_ALIAS:-homeops}"
+            echo "keyPassword=${KEY_PASSWORD:-$STORE_PASSWORD}"
+          } > apps/homeops/android/key.properties
       - name: Build APK
         working-directory: apps/homeops
         run: |
           flutter pub get
           flutter build apk --release
+      - name: Show the signing certificate
+        run: |
+          # Compare this fingerprint between releases: it must never change.
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
+          [ -n "$apksigner" ] || { echo "apksigner not found; skipping"; exit 0; }
+          "$apksigner" verify --print-certs apps/homeops/build/app/outputs/flutter-apk/app-release.apk \
+            | grep -E "certificate (DN|SHA-256)" | tee -a "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v4
         with:
           name: release-android
