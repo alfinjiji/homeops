@@ -229,6 +229,14 @@ class DockerConfigTest(Tree):
         self.assertTrue(os.path.isdir(config))
         self.assertTrue(config.startswith(self.state))
 
+class StepTest(unittest.TestCase):
+    def test_a_failed_command_says_why(self):
+        failing = Done(returncode=1)
+        failing.stderr = "boom"
+        with mock.patch.object(upkeep, "run", lambda *c, timeout=30, env=None: failing):
+            with self.assertRaisesRegex(upkeep.Failed, "docker failed: boom"):
+                upkeep.step("docker", "image", "prune", "-f")
+
 
 class RunnerTest(Tree):
     ID = "0b1f6a3e-0000-4000-8000-000000000001"
