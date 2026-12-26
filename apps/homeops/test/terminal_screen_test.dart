@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:homeops/features/terminal/pane_session.dart';
 import 'package:homeops/features/terminal/workspace.dart';
+import 'package:homeops/features/terminal/pane_view.dart';
 import 'package:homeops/features/terminal_screen.dart';
 import 'package:homeops/src/api_client.dart';
 import 'package:homeops/src/terminal_login_store.dart';
@@ -289,6 +290,83 @@ void main() {
   });
 
   group('tabs and split panes', () {
+    testWidgets('output that arrives before "ready" is kept, and the prompt stays on top', (
+      tester,
+    ) async {
+      final api = FakeTerminalApi();
+      await _open(tester, api, width: 1100, height: 700);
+      await _signIn(tester);
+      final s = api.sockets.single;
+      // An older server forwards the shell's greeting ahead of "ready".
+      s.incoming.add(utf8.encode('Last login: today\r\nsam@host:~\$ '));
+      await tester.pump();
+      s.ready_();
+      await _pump(tester);
+      final t = _terminals(tester).single;
+      expect(_text(t), contains('Last login: today'));
+      expect(t.buffer.cursorY, 1, reason: 'the cursor follows the text, not the screen bottom');
+
+    });
+
+    testWidgets('a new shell puts its prompt on the first row', (tester) async {
+      final fresh = FakeTerminalApi();
+      await _open(tester, fresh, width: 1100, height: 700);
+      await _signIn(tester);
+      final s2 = fresh.sockets.single;
+      s2.ready_();
+      s2.incoming.add(utf8.encode('sam@host:~\$ '));
+      await _pump(tester);
+      expect(_terminals(tester).single.buffer.cursorY, 0);
+    });
+
+    testWidgets('each pane has a title bar: the shell\'s title, its size and close', (
+      tester,
+    ) async {
+      final api = FakeTerminalApi();
+      await _open(tester, api, width: 1100, height: 700);
+      await _live(tester, api);
+      // One pane on a wide screen: a title, but no close (the tab has that).
+      expect(find.byType(PaneTitleBar), findsOneWidget);
+      expect(find.byTooltip('Close pane (Ctrl+Shift+W)'), findsNothing);
+
+      api.sockets.first.incoming.add(utf8.encode('\x1b]0;sam@host: ~/projects\x07'));
+      await _pump(tester);
+      expect(find.text('sam@host: ~/projects'), findsWidgets);
+
+      await _key(tester, LogicalKeyboardKey.keyE, ctrl: true, shift: true);
+      api.sockets[1].ready_();
+      await _pump(tester);
+      expect(find.byType(PaneTitleBar), findsNWidgets(2));
+      expect(find.byTooltip('Close pane (Ctrl+Shift+W)'), findsNWidgets(2));
+      expect(find.textContaining('sam · shell 2'), findsOneWidget);
+      // The size of each pane, in characters.
+      final ws = _workspace(tester);
+      for (final p in ws.tab!.panes) {
+        expect(p.size.value, (p.terminal.viewWidth, p.terminal.viewHeight));
+        expect(find.text('${p.size.value.$1}×${p.size.value.$2}'), findsWidgets);
+      }
+      // The focused pane is the one with the accent line on top.
+      Color? top(int i) {
+        final box = tester.widget<Container>(find.descendant(
+            of: find.byType(PaneTitleBar).at(i), matching: find.byType(Container)).first);
+        return ((box.decoration as BoxDecoration).border as Border).top.color;
+      }
+      final focusedIndex = ws.tab!.panes.toList().indexOf(ws.focused!);
+      expect(top(focusedIndex), isNot(Colors.transparent));
+      expect(top(1 - focusedIndex), Colors.transparent);
+
+      await tester.tap(find.byTooltip('Close pane (Ctrl+Shift+W)').at(1));
+      await _pump(tester);
+      expect(find.byType(PaneTitleBar), findsOneWidget);
+    });
+
+    testWidgets('a phone with one pane keeps the room: no title bar', (tester) async {
+      final api = FakeTerminalApi();
+      await _open(tester, api, width: 390, height: 800);
+      await _live(tester, api);
+      expect(find.byType(PaneTitleBar), findsNothing);
+    });
+
     testWidgets(
       'a new tab and a split reuse the login and stay within the limit',
       (tester) async {

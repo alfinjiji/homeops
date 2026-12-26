@@ -309,10 +309,26 @@ class _UpdateFlowDialogState extends State<_UpdateFlowDialog> {
         );
       case _Phase.done:
         if (Platform.isAndroid) {
-          return Text(
-            _installerOpened
-                ? 'The system installer was opened. Finish installing there, then reopen HomeOps — Android doesn’t let apps restart themselves across an install.'
-                : 'Download complete and verified. Opening the system installer…',
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _installerOpened
+                    ? 'The system installer was opened. Finish installing there, then reopen HomeOps — Android doesn’t let apps restart themselves across an install.'
+                    : 'Download complete and verified. Opening the system installer…',
+              ),
+              if (_installerOpened) ...[
+                const SizedBox(height: 10),
+                Text(
+                  'If Android says “App not installed” or the update conflicts with the existing app, '
+                  'the installed copy was signed with a different key (older builds were). '
+                  'Uninstall HomeOps once and install this APK again — your data is on the server. '
+                  'Updates after that work in place.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ],
           );
         }
         return const Column(

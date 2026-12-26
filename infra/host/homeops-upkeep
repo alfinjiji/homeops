@@ -40,8 +40,27 @@ def now_iso(epoch=None):
     return datetime.fromtimestamp(time.time() if epoch is None else epoch, timezone.utc).isoformat()
 
 
+def docker_config_dir():
+    """A folder the docker CLI may write to, whatever HOME looks like."""
+    for base in (os.environ.get("RUNTIME_DIRECTORY"), STATE_DIR, tempfile.gettempdir()):
+        if not base:
+            continue
+        d = os.path.join(base.split(":")[0], "docker-config")
+        try:
+            os.makedirs(d, mode=0o700, exist_ok=True)
+            return d
+        except OSError:
+            continue
+    return "/tmp"
+
+
 def run(*cmd, timeout=30, env=None):
     """The finished process, or None when the tool is missing or hangs."""
+    if cmd and cmd[0] == "docker":
+        # The docker CLI writes its settings under $HOME; with home folders out
+        # of reach (ProtectHome) that is "read-only file system".
+        env = dict(os.environ if env is None else env)
+        env.setdefault("DOCKER_CONFIG", docker_config_dir())
     try:
         return subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                               timeout=timeout, env=env)
@@ -479,15 +498,9 @@ class Failed(Exception):
     pass
 
 
-# The cleanup service cannot write to /root (ProtectHome), and the docker
-# command line wants a config folder there even to prune. Its private /tmp works.
-DOCKER_CONFIG = "/tmp/homeops-docker"
-
-
 def step(*cmd):
     """Runs one command of a cleanup; anything but success stops the action."""
-    env = dict(os.environ, DEBIAN_FRONTEND="noninteractive", LC_ALL="C",
-               DOCKER_CONFIG=DOCKER_CONFIG)
+    env = dict(os.environ, DEBIAN_FRONTEND="noninteractive", LC_ALL="C")
     r = run(*cmd, timeout=CLEAN_TIMEOUT, env=env)
     if r is None:
         raise Failed(f"{cmd[0]} is missing or timed out")

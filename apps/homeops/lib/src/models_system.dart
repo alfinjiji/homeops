@@ -338,3 +338,137 @@ class NetworkInfo {
         devices: j['devices'] is List ? _list(j['devices'], TailnetDevice.fromJson) : null,
       );
 }
+
+/// Server → Updates: what the host updater found and what it is doing.
+
+class UpdateCommit {
+  final String sha, subject;
+  final DateTime? date;
+  const UpdateCommit(this.sha, this.subject, this.date);
+}
+
+class UpdateCheck {
+  final DateTime? checkedAt;
+  final String? currentVersion, latestVersion, currentSha, latestSha, error;
+  final int behind;
+  final List<UpdateCommit> commits;
+  final List<String> localChanges;
+  final bool diverged;
+  const UpdateCheck({
+    this.checkedAt,
+    this.currentVersion,
+    this.latestVersion,
+    this.currentSha,
+    this.latestSha,
+    this.error,
+    this.behind = 0,
+    this.commits = const [],
+    this.localChanges = const [],
+    this.diverged = false,
+  });
+
+  bool get available => error == null && behind > 0;
+
+  factory UpdateCheck.fromJson(Map<String, dynamic> j) {
+    Map<String, dynamic> side(Object? v) => v is Map ? v.cast<String, dynamic>() : const {};
+    final cur = side(j['current']), latest = side(j['latest']);
+    return UpdateCheck(
+      checkedAt: parseDateTime(j['checked_at']),
+      currentVersion: _optStr(cur['version']),
+      currentSha: _optStr(cur['sha']),
+      latestVersion: _optStr(latest['version']),
+      latestSha: _optStr(latest['sha']),
+      error: _optStr(j['error']),
+      behind: _int(j['behind']),
+      diverged: _int(j['ahead']) > 0,
+      commits: _list(
+          j['commits'],
+          (c) => UpdateCommit(_str(c['sha']), _str(c['subject']), parseDateTime(c['date']))),
+      localChanges: [
+        if (j['local_changes'] is List)
+          for (final c in j['local_changes'] as List)
+            if (c is String) c
+      ],
+    );
+  }
+}
+
+class UpdateStep {
+  final String key, label, state; // pending, running, done, failed
+  final String? detail;
+  const UpdateStep(this.key, this.label, this.state, this.detail);
+}
+
+class UpdateRun {
+  final String id, action, state; // running, succeeded, failed
+  final DateTime? startedAt, finishedAt;
+  final String? error, note, from, to;
+  final bool rolledBack;
+  final List<UpdateStep> steps;
+  const UpdateRun({
+    required this.id,
+    required this.action,
+    required this.state,
+    this.startedAt,
+    this.finishedAt,
+    this.error,
+    this.note,
+    this.from,
+    this.to,
+    this.rolledBack = false,
+    this.steps = const [],
+  });
+
+  bool get running => state == 'running';
+
+  /// An update that found nothing to do: no build, no restart, nothing changed.
+  bool get upToDate =>
+      action == 'apply' &&
+      state == 'succeeded' &&
+      !steps.any((s) => s.key == 'build' && s.state == 'done');
+
+  factory UpdateRun.fromJson(Map<String, dynamic> j) => UpdateRun(
+        id: _str(j['id']),
+        action: _str(j['action']),
+        state: _str(j['state']),
+        startedAt: parseDateTime(j['started_at']),
+        finishedAt: parseDateTime(j['finished_at']),
+        error: _optStr(j['error']),
+        note: _optStr(j['note']),
+        from: _optStr(j['from']),
+        to: _optStr(j['to']),
+        rolledBack: j['rolled_back'] == true,
+        steps: _list(
+            j['steps'],
+            (s) => UpdateStep(
+                _str(s['key']), _str(s['label']), _str(s['state']), _optStr(s['detail']))),
+      );
+}
+
+class UpdateInfo {
+  /// False when the server is older than the app and has no such page.
+  final bool supported;
+  final bool installed;
+  final String? branch;
+  final UpdateCheck? check;
+  final UpdateRun? status;
+
+  /// Newest first.
+  final List<UpdateRun> history;
+  const UpdateInfo({
+    this.supported = true,
+    this.installed = false,
+    this.branch,
+    this.check,
+    this.status,
+    this.history = const [],
+  });
+
+  factory UpdateInfo.fromJson(Map<String, dynamic> j) => UpdateInfo(
+        installed: j['installed'] == true,
+        branch: _optStr(j['branch']),
+        check: j['check'] is Map ? UpdateCheck.fromJson((j['check'] as Map).cast()) : null,
+        status: j['status'] is Map ? UpdateRun.fromJson((j['status'] as Map).cast()) : null,
+        history: _list(j['history'], UpdateRun.fromJson),
+      );
+}

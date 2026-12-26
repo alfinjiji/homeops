@@ -475,7 +475,10 @@ class TerminalScreenState extends State<TerminalScreen> {
                       key: pane.viewKey,
                       workspace: ws,
                       pane: pane,
-                      showFocus: t.panes.length > 1,
+                      // Beside others the title says which is which; alone it
+                      // would repeat the tab, so a phone leaves it out.
+                      showTitleBar: t.panes.length > 1 || context.isWide,
+                      canClose: t.panes.length > 1,
                       onKey: _onKey,
                       onMenu: _paneMenu,
                       onClose: () => ws.closePane(pane),
@@ -492,27 +495,32 @@ class TerminalScreenState extends State<TerminalScreen> {
 
   Widget _offerBar(BuildContext context) {
     final n = TerminalWorkspace.layoutPaneCount(_offer!);
+    final scheme = Theme.of(context).colorScheme;
     return Material(
-      color: Theme.of(context).colorScheme.primaryContainer,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      color: scheme.surfaceContainer,
+      child: Container(
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: scheme.outlineVariant)),
+        ),
+        padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
         child: Row(
           children: [
-            Icon(
-              Icons.history,
-              size: 18,
-              color: Theme.of(context).colorScheme.onPrimaryContainer,
-            ),
-            const SizedBox(width: 8),
+            Icon(Icons.history, size: 18, color: scheme.onSurfaceVariant),
+            const SizedBox(width: 10),
             Expanded(
               child: Text(
                 'Reopen your last layout ($n terminals)?',
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.onPrimaryContainer,
-                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 13, color: scheme.onSurface),
               ),
             ),
-            TextButton(
+            const SizedBox(width: 8),
+            FilledButton.tonal(
+              style: FilledButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+              ),
               onPressed: () {
                 final json = _offer!;
                 setState(() => _offer = null);
@@ -523,6 +531,7 @@ class TerminalScreenState extends State<TerminalScreen> {
             IconButton(
               tooltip: 'Dismiss',
               iconSize: 18,
+              visualDensity: VisualDensity.compact,
               onPressed: () => setState(() => _offer = null),
               icon: const Icon(Icons.close),
             ),

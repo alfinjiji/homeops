@@ -41,6 +41,7 @@ class Config {
   /// cleanup requests are written to.
   final String hostStateDir;
   final String hostRequestsDir;
+  final String hostUpdateRequestsDir; // update/rebuild requests (homeops-update)
 
   /// Where the terminal opens its SSH session. Empty turns the terminal off.
   /// Only the environment sets this, never a request.
@@ -85,6 +86,7 @@ class Config {
     this.storageDisks = const ['disk1', 'disk2'],
     this.hostStateDir = '/host/homeops',
     this.hostRequestsDir = '/host/homeops-requests',
+    this.hostUpdateRequestsDir = '/host/homeops-update-requests',
     this.terminalSshHost,
     this.terminalSshPort = 22,
     this.terminalMaxSessions = 8,
@@ -138,6 +140,8 @@ class Config {
       storageRoot: set('STORAGE_ROOT') ?? '',
       hostStateDir: set('HOST_STATE_DIR') ?? '/host/homeops',
       hostRequestsDir: set('HOST_REQUESTS_DIR') ?? '/host/homeops-requests',
+      hostUpdateRequestsDir:
+          set('HOST_UPDATE_REQUESTS_DIR') ?? '/host/homeops-update-requests',
       terminalSshHost: set('TERMINAL_SSH_HOST'),
       terminalSshPort: int.tryParse(env['TERMINAL_SSH_PORT'] ?? '') ?? 22,
       terminalMaxSessions: (int.tryParse(env['TERMINAL_MAX_SESSIONS'] ?? '') ?? 8).clamp(1, 32),

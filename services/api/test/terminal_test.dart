@@ -39,6 +39,7 @@ class FakeBackend implements TerminalBackend {
   final opened = <Map<String, Object?>>[];
   final shells = <FakeShell>[];
   LoginFailure? fail;
+  String? greeting;
   String fingerprint = 'SHA256:first';
 
   @override
@@ -56,6 +57,8 @@ class FakeBackend implements TerminalBackend {
     if (password == 'wrong') throw const TerminalLoginException(LoginFailure.auth);
     if (fail != null) throw TerminalLoginException(fail!);
     final shell = FakeShell();
+    // The shell has already greeted by the time the login completes.
+    if (greeting != null) shell.out.add(utf8.encode(greeting!));
     shells.add(shell);
     return shell;
   }
@@ -241,6 +244,22 @@ void main() {
       shell.finished.complete();
       await c.until(() => c.closed);
       expect(c.json.last, {'type': 'exit', 'reason': 'ssh_closed'});
+    });
+
+    test('ready comes before the shell\'s first output', () async {
+      backend.greeting = 'Welcome\r\nsam@host:~\$ ';
+      try {
+        final c = await connect();
+        c.login();
+        await c.until(() => c.got.any((m) => m is List<int>));
+        final first = c.got.indexWhere((m) => m is String && jsonDecode(m)['type'] == 'ready');
+        final data = c.got.indexWhere((m) => m is List<int>);
+        expect(first, isNonNegative);
+        expect(first, lessThan(data), reason: 'the app wipes the screen on ready');
+        expect(utf8.decode(c.got.whereType<List<int>>().first), startsWith('Welcome'));
+      } finally {
+        backend.greeting = null;
+      }
     });
 
     test('a wrong password is reported, and repeated tries are limited', () async {

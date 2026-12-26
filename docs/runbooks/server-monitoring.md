@@ -14,6 +14,10 @@ sudo ./host/install.sh                # sudo ./host/install.sh --remove
 ./web/fetch-web.sh                    # if you use the web app
 ```
 
+Since 0.8.0 the same installer sets up the in-app updater; see
+[server-updates.md](server-updates.md), after which updating is a button in
+**Server → Updates**.
+
 `install.sh` copies the scripts to `/usr/local/lib/homeops`, so run it again
 after an upgrade that changes `infra/host/`. The app says so when the files are
 out of date. It creates the group `homeops-read` (GID 7420) that the API
@@ -54,7 +58,7 @@ list or read it); answers appear in `results/`. A drive scan starts after each
 cleanup, so the numbers update within a minute or two.
 
 If **Docker leftovers** fails with `mkdir /root/.docker: read-only file system`,
-the installed script is older than 0.7.1: run `sudo ./infra/host/install.sh`
+the installed script is older than the fix (0.8.0): run `sudo ./infra/host/install.sh`
 again and press **Retry**.
 
 If a cleanup says "The server did not answer", run
@@ -112,6 +116,10 @@ copy and paste, find, text zoom, and reconnect. Each tab or pane is its own SSH
 session, so up to `TERMINAL_MAX_SESSIONS` (default 8) can be open across all
 admins and up to 6 per admin. Press the keyboard icon in the menu to see the
 shortcuts (Ctrl+Shift+T new tab, Ctrl+Shift+E / O split, Ctrl+Shift+W close).
+Every pane has a title bar like Terminator's: a menu button, the title the
+shell sets (`user@host: ~/dir`), the size in characters, and close. The focused
+pane's bar is in the accent colour. A phone with a single pane leaves the bar
+out to keep the room.
 
 **Remembered login (on the device, not the server).** The app remembers your SSH
 username for each HomeOps server. The password is kept only if you turn on

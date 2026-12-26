@@ -212,19 +212,24 @@ class ScanTest(Tree):
             self.assertEqual([a["key"] for a in upkeep.advice()], ["unallocated", "swap"])
 
 
-class StepTest(unittest.TestCase):
-    def test_docker_gets_a_config_folder_it_can_write(self):
+class DockerConfigTest(Tree):
+    def test_docker_runs_with_a_writable_config_folder(self):
         seen = {}
 
-        def run(*cmd, timeout=30, env=None):
-            seen.update(env or {})
-            return Done()
+        def fake(cmd, **kw):
+            seen["env"] = kw["env"]
+            return mock.Mock(returncode=0, stdout="", stderr="")
 
-        with mock.patch.object(upkeep, "run", run):
-            upkeep.step("docker", "builder", "prune", "-af")
-        # Not under /root: the service cannot write there.
-        self.assertEqual(seen["DOCKER_CONFIG"], "/tmp/homeops-docker")
+        with mock.patch.dict(os.environ, {"HOME": "/nonexistent-readonly"}, clear=False), \
+                mock.patch.dict(os.environ, {}, clear=False), \
+                mock.patch.object(upkeep.subprocess, "run", side_effect=fake):
+            os.environ.pop("DOCKER_CONFIG", None)
+            upkeep.run("docker", "image", "prune", "-f")
+        config = seen["env"]["DOCKER_CONFIG"]
+        self.assertTrue(os.path.isdir(config))
+        self.assertTrue(config.startswith(self.state))
 
+class StepTest(unittest.TestCase):
     def test_a_failed_command_says_why(self):
         failing = Done(returncode=1)
         failing.stderr = "boom"
