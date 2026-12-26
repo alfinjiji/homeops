@@ -14,6 +14,7 @@ _loader = SourceFileLoader("update", _path)
 update = importlib.util.module_from_spec(importlib.util.spec_from_loader("update", _loader))
 _loader.exec_module(update)
 
+REAL_REFRESH_WEB = update.refresh_web
 ID = "0b1f6a3e-0000-4000-8000-000000000001"
 ID2 = "0b1f6a3e-0000-4000-8000-000000000002"
 
@@ -52,6 +53,7 @@ class Setup(unittest.TestCase):
         self.calls = []
         self.healthy = True
         self.build_fails_for = set()
+        self.web = []
 
         def fake_compose(repo, *args, **kw):
             head = repo.head()
@@ -62,9 +64,14 @@ class Setup(unittest.TestCase):
 
         for p in (mock.patch.object(update, "compose", fake_compose),
                   mock.patch.object(update, "install_scripts", lambda repo: None),
+                  mock.patch.object(update, "refresh_web", self.fake_web),
                   mock.patch.object(update, "wait_healthy", lambda repo, seconds=0: self.healthy)):
             p.start()
             self.addCleanup(p.stop)
+
+    def fake_web(self, repo, status):
+        self.web.append(repo.version())
+        status.step("web", "done")
 
     def commit(self, cwd, version, message):
         d = os.path.join(cwd, "apps/homeops")
@@ -116,6 +123,8 @@ class ApplyTest(Setup):
         self.assertEqual(s["state"], "succeeded")
         self.assertEqual(s["note"], "Already up to date.")
         self.assertEqual(self.calls, [])
+        self.assertEqual([x["state"] for x in s["steps"]],
+                         ["done", "done"] + ["skipped"] * 5)
 
     def test_applies_in_order_and_records_history(self):
         before = subprocess.check_output(["git", "-C", self.repo, "rev-parse", "HEAD"], text=True).strip()
@@ -123,11 +132,12 @@ class ApplyTest(Setup):
         update.apply(self.conf, ID)
         s = self.status()
         self.assertEqual(s["state"], "succeeded", s)
-        self.assertEqual([x["state"] for x in s["steps"]], ["done"] * 6)
+        self.assertEqual([x["state"] for x in s["steps"]], ["done"] * 7)
         self.assertEqual([c[0] for c in self.calls], ["build", "up"])
         self.assertEqual(s["from"], before[:10])
         self.assertNotEqual(s["to"], s["from"])
         self.assertEqual(update.Repo(self.conf).version(), "1.1.0+2")
+        self.assertEqual(self.web, ["1.1.0+2"])
         history = update.load("update-history.json")
         self.assertEqual(history[0]["id"], ID)
 
@@ -174,6 +184,41 @@ class ApplyTest(Setup):
         self.assertEqual(s["state"], "failed")
         self.assertTrue(s["rolled_back"])
         self.assertEqual(update.Repo(self.conf).version(), "1.0.0+1")
+
+
+class WebTest(Setup):
+    """refresh_web itself (Setup replaces it for the other tests)."""
+
+    def step(self, fake_run):
+        status = update.Status(ID, "apply", update.APPLY_STEPS, None)
+        with mock.patch.object(update, "run", fake_run):
+            REAL_REFRESH_WEB(update.Repo(self.conf), status)
+        return [s for s in status.data["steps"] if s["key"] == "web"][0]
+
+    def test_downloads_the_release_that_matches_this_checkout(self):
+        os.makedirs(os.path.join(self.repo, "infra", "web", "dist"))
+        seen = []
+
+        def ran(*cmd, **kw):
+            seen.append(cmd)
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        s = self.step(ran)
+        self.assertEqual(s["state"], "done")
+        self.assertEqual(seen[0][0], "bash")
+        self.assertTrue(seen[0][1].endswith("infra/web/fetch-web.sh"))
+        self.assertEqual(seen[0][2], "v1.0.0")
+
+    def test_not_installed_is_skipped_quietly(self):
+        s = self.step(lambda *a, **k: self.fail("must not download"))
+        self.assertEqual(s["state"], "done")
+        self.assertIn("not installed", s["detail"])
+
+    def test_a_missing_release_never_fails_the_update(self):
+        os.makedirs(os.path.join(self.repo, "infra", "web", "dist"))
+        s = self.step(lambda *a, **k: mock.Mock(returncode=22, stdout="", stderr="404"))
+        self.assertEqual(s["state"], "done")
+        self.assertIn("not available yet", s["detail"])
 
 
 class RollbackTest(Setup):

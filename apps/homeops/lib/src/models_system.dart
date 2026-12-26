@@ -421,6 +421,12 @@ class UpdateRun {
 
   bool get running => state == 'running';
 
+  /// An update that found nothing to do: no build, no restart, nothing changed.
+  bool get upToDate =>
+      action == 'apply' &&
+      state == 'succeeded' &&
+      !steps.any((s) => s.key == 'build' && s.state == 'done');
+
   factory UpdateRun.fromJson(Map<String, dynamic> j) => UpdateRun(
         id: _str(j['id']),
         action: _str(j['action']),

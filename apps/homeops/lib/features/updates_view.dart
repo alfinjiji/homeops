@@ -220,7 +220,17 @@ class _UpdatesState extends State<_Updates> {
                   ),
                 ),
         ),
-        actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
+        actions: [
+          if (_canRollback)
+            TextButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                _confirmRollback();
+              },
+              child: const Text('Go back to the previous version'),
+            ),
+          FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+        ],
       ),
     );
   }
@@ -234,7 +244,15 @@ class _UpdatesState extends State<_Updates> {
     final now = DateTime.now();
     final c = info.check;
     final checking = (_waiting && _pendingAction == 'check' && _unanswered == null) || _sending;
-    final showRun = run != null && (_runInProgress || _recent(run!) || run!.state == 'failed');
+    // A no-op ("already up to date") needs no progress card, just a short note;
+    // a real run stays for an hour, a failure until the next run.
+    final showRun = run != null &&
+        !run!.upToDate &&
+        (_runInProgress || _recent(run!) || run!.state == 'failed');
+    final justUpToDate = run != null &&
+        run!.upToDate &&
+        run!.finishedAt != null &&
+        now.difference(run!.finishedAt!) < const Duration(minutes: 10);
     return PageList(children: [
       PageHeader(
         title: 'Updates',
@@ -273,6 +291,9 @@ class _UpdatesState extends State<_Updates> {
       if (c != null && c.available && c.diverged)
         const NoticeBanner('This server has commits that are not upstream, so it cannot update '
             'by itself.'),
+      if (justUpToDate)
+        _Note(Icons.check_circle, context.colors.success,
+            'You’re already on the latest version — nothing was changed.'),
       if (showRun) ...[
         const SectionLabel('Progress'),
         _RunCard(run!),
@@ -291,23 +312,14 @@ class _UpdatesState extends State<_Updates> {
             ),
         ]),
       ],
-      const SizedBox(height: 16),
-      Wrap(
-        spacing: 12,
-        runSpacing: 4,
-        children: [
-          TextButton.icon(
-            onPressed: _history,
-            icon: const Icon(Icons.history, size: 18),
-            label: const Text('History'),
-          ),
-          if (_canRollback)
-            TextButton.icon(
-              onPressed: _confirmRollback,
-              icon: const Icon(Icons.undo, size: 18),
-              label: const Text('Go back to the previous version'),
-            ),
-        ],
+      const SizedBox(height: 8),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          onPressed: _history,
+          icon: const Icon(Icons.history, size: 18),
+          label: const Text('History'),
+        ),
       ),
     ]);
   }
@@ -330,6 +342,25 @@ String _runTitle(UpdateRun r) {
     'failed' => '$what · failed',
     _ => '$what · running',
   };
+}
+
+class _Note extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String text;
+  const _Note(this.icon, this.color, this.text);
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Row(
+          children: [
+            Icon(icon, size: 18, color: color),
+            const SizedBox(width: 8),
+            Expanded(child: Text(text, style: context.caption)),
+          ],
+        ),
+      );
 }
 
 class _Bullet extends StatelessWidget {
@@ -519,6 +550,7 @@ class _StepRow extends StatelessWidget {
       'done' => Icon(Icons.check_circle, size: 20, color: colors.success),
       'running' => const SizedBox(width: 20, height: 20, child: BusyIndicator()),
       'failed' => Icon(Icons.error, size: 20, color: colors.danger),
+      'skipped' => Icon(Icons.remove_circle_outline, size: 20, color: colors.muted),
       _ => Icon(Icons.radio_button_unchecked, size: 20, color: colors.muted),
     };
     return Padding(
@@ -535,10 +567,12 @@ class _StepRow extends StatelessWidget {
                 Text(
                   step.label,
                   style: TextStyle(
-                    color: step.state == 'pending' ? colors.muted : null,
+                    color: step.state == 'pending' || step.state == 'skipped' ? colors.muted : null,
                     fontWeight: step.state == 'running' ? FontWeight.w600 : null,
                   ),
                 ),
+                if (step.state == 'skipped')
+                  Text('Not run', style: context.caption),
                 if (step.detail != null && step.state != 'done')
                   Text(step.detail!, style: context.caption),
               ],

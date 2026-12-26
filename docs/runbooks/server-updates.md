@@ -32,12 +32,22 @@ If your `docker-compose.yml` predates this feature, pull and run
 | Button | Action | Effect |
 |---|---|---|
 | Check now | `check` | `git fetch`, then writes `update-check.json` (versions, commits behind, local changes). Changes nothing. |
-| Update now | `apply` | fast-forward to the latest commit → refresh host scripts → `docker compose build` → `up -d` → wait for the API to be healthy |
+| Update now | `apply` | fast-forward to the latest commit → refresh host scripts → `docker compose build` → `up -d` → wait for the API to be healthy → refresh the web app (`infra/web/fetch-web.sh v<version>`, only if the web app is installed; a release that is not published yet is reported, not fatal) |
 | Go back to the previous version | `rollback` | reset to the commit the last successful update started from, rebuild, restart |
 
 The app can only name one of these three actions. It never sends a path, a
 branch or a command; the helper reads the repository location from
 `/usr/local/lib/homeops/update.json`, written by the installer.
+
+### The web app (PWA) is separate
+
+The browser/iPhone app served at `/app/` is a prebuilt download in
+`infra/web/dist`, not part of the Docker build. `git pull` and `docker compose up`
+never touch it, so it silently stays on whatever version was last fetched. The
+update now refreshes it as its last step. If the PWA still looks old after an
+update, run `./infra/web/fetch-web.sh` on the server, then close and reopen the
+installed PWA (it swaps in the new version on the next launch; Settings → Web app
+shows the version it serves).
 
 ## Safety
 
