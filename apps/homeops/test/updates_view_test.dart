@@ -130,9 +130,9 @@ void main() {
   testWidgets('an update that found nothing to do shows a short note, not a stuck stepper', (tester) async {
     final done = _run('succeeded', done: ['fetch']);
     // What an older helper wrote: later steps left pending.
-    (done['steps'] as List).forEach((st) {
+    for (final st in done['steps'] as List) {
       if ((st as Map)['key'] != 'fetch') st['state'] = 'pending';
-    });
+    }
     final api = FakeUpdateApi()
       ..info = UpdateInfo.fromJson({'installed': true, 'check': _check(behind: 0), 'status': done});
     await _show(tester, api);
@@ -145,9 +145,9 @@ void main() {
 
   testWidgets('steps that never ran read as not run', (tester) async {
     final run = _run('failed', done: ['fetch'], error: 'The server has uncommitted changes');
-    (run['steps'] as List).forEach((st) {
+    for (final st in run['steps'] as List) {
       if ((st as Map)['key'] != 'fetch') st['state'] = 'skipped';
-    });
+    }
     final api = FakeUpdateApi()
       ..info = UpdateInfo.fromJson({'installed': true, 'check': _check(), 'status': run});
     await _show(tester, api);
