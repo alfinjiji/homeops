@@ -123,6 +123,8 @@ class ApplyTest(Setup):
         self.assertEqual(s["state"], "succeeded")
         self.assertEqual(s["note"], "Already up to date.")
         self.assertEqual(self.calls, [])
+        self.assertEqual([x["state"] for x in s["steps"]],
+                         ["done", "done"] + ["skipped"] * 5)
 
     def test_applies_in_order_and_records_history(self):
         before = subprocess.check_output(["git", "-C", self.repo, "rev-parse", "HEAD"], text=True).strip()

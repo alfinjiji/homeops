@@ -266,6 +266,10 @@ class Status:
         self.flush()
 
     def finish(self, state, error=None, note=None):
+        # Steps that never ran are "skipped", not left looking unfinished.
+        for st in self.data["steps"]:
+            if st["state"] == "pending":
+                st["state"] = "skipped"
         self.data.update(state=state, error=error, note=note, finished_at=now_iso())
         self.flush()
         history = load("update-history.json")
