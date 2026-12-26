@@ -228,6 +228,7 @@ APPLY_STEPS = [
     ("build", "Build the new images (the slow part)"),
     ("restart", "Restart HomeOps"),
     ("health", "Check it came up"),
+    ("web", "Refresh the web app"),
 ]
 ROLLBACK_STEPS = [
     ("switch", "Go back to the previous version"),
@@ -235,6 +236,7 @@ ROLLBACK_STEPS = [
     ("build", "Rebuild the previous images"),
     ("restart", "Restart HomeOps"),
     ("health", "Check it came up"),
+    ("web", "Refresh the web app"),
 ]
 
 
@@ -298,6 +300,30 @@ def wait_healthy(repo, seconds=HEALTH_WAIT):
         time.sleep(3)
 
 
+def refresh_web(repo, status):
+    """The browser/iPhone app (/app/) is a prebuilt download, not part of the
+    Docker build, so a pull alone leaves it on an old version. Fetch the release
+    that matches this checkout. Never fails the update: the server is already
+    up; a missing release (still being built) is reported and can be retried."""
+    status.step("web", "running")
+    folder = os.path.join(repo.path, "infra", "web")
+    if not os.path.isdir(os.path.join(folder, "dist")):
+        status.step("web", "done", "The web app is not installed here, so nothing to refresh.")
+        return
+    version = (repo.version() or "").split("+")[0]
+    if not re.match(r"^\d+\.\d+\.\d+$", version):
+        status.step("web", "done", "Skipped: could not tell which web version matches.")
+        return
+    r = run("bash", os.path.join(folder, "fetch-web.sh"), f"v{version}", cwd=folder, timeout=300)
+    if r is not None and r.returncode == 0:
+        status.step("web", "done", f"Web app v{version}")
+    else:
+        why = tail(r, 200) or "the download took too long"
+        status.step("web", "done",
+                    f"Skipped: v{version} is not available yet ({why}). "
+                    f"Run infra/web/fetch-web.sh on the server later.")
+
+
 def rebuild(repo, status):
     status.step("scripts", "running")
     install_scripts(repo)
@@ -312,6 +338,7 @@ def rebuild(repo, status):
     if not wait_healthy(repo):
         raise Failed("HomeOps did not report healthy after the restart.")
     status.step("health", "done")
+    refresh_web(repo, status)
 
 
 def apply(conf, rid):
